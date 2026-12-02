@@ -1,0 +1,30 @@
+name: tapedeck_ios
+description: "The TapeDeck audio player for iPhone."
+publish_to: 'none'
+version: 1.1.0+2
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  tapedeck_samples:
+    path: ../../tapes
+  cupertino_icons: ^1.0.8
+  file_picker: ^10.3.2
+  just_audio: ^0.10.6
+  path: ^1.9.1
+  path_provider: ^2.1.5
+  shared_preferences: ^2.5.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/data/quotes.json
+    - assets/data/initial_state.json

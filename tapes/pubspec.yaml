@@ -1,0 +1,16 @@
+name: tapedeck_samples
+description: Shared sample audio for TapeDeck.
+publish_to: 'none'
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  assets:
+    - examples/catalog.json
+    - examples/soft-chimes.wav
+    - examples/pulse-loop.wav

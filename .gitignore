@@ -1,0 +1,52 @@
+# Local settings and signing material
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.keychain*
+*.p8
+.DS_Store
+
+# Local tooling and generated web builds
+.venv/
+__pycache__/
+*.py[cod]
+/apps/web/.dart_tool/
+/apps/web/client/.dart_tool/
+/apps/web/client/build/
+/apps/web/client/.flutter-plugins-dependencies
+
+# Web app runtime state, credentials, and recordings
+/apps/web/data/
+/apps/web/media/
+auth.json
+state.json
+state.json.tmp
+.*.json.*.tmp
+
+# Audio belongs in users' libraries, not source control
+*.mp3
+*.m4a
+*.aac
+*.wav
+*.ogg
+*.oga
+*.flac
+*.opus
+*.weba
+*.aif
+*.aiff
+*.caf
+# Only these generated examples are intended for redistribution.
+!/tapes/examples/soft-chimes.wav
+!/tapes/examples/pulse-loop.wav
+/tapes/.dart_tool/
+/tapes/pubspec.lock
+*.ipa
+*.xcarchive/

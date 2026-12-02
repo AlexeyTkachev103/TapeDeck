@@ -1,0 +1,14 @@
+[
+  {
+    "id": "soft-chimes",
+    "title": "Soft Chimes",
+    "category": "Ambient",
+    "durationSeconds": 8
+  },
+  {
+    "id": "pulse-loop",
+    "title": "Pulse Loop",
+    "category": "Rhythm",
+    "durationSeconds": 6
+  }
+]
