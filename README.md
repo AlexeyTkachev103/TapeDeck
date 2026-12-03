@@ -98,7 +98,7 @@ flutter test --no-pub
 
 TapeDeck for iOS works offline, with no web server or login. It starts with an empty library and zero listening time. Tap **Try sample tapes** to add the bundled examples without duplicates.
 
-Open **Settings** from the library to switch light/dark mode or edit your listening total. Under **Your media**, choose **Add audio files** or **Add folder** to import through iOS Files. Choose one tape theme for the batch or leave it blank for **Other**. Folder imports preserve subfolders; the app copies audio into its documents directory and keeps the originals untouched. Use the edit or trash button to manage tapes and examples. Under **Completion quotes**, import or export the same JSON format as Web, and tap **Save quotes** to apply the draft.
+Open **Settings** from the library to switch light/dark mode or edit your listening total. Under **Your media**, choose **Add audio files** to select one or several files in iOS Files. Choose one tape theme for the batch or leave it blank for **Other**. The app copies audio into its documents directory and keeps the originals untouched. Use the edit or trash button to manage tapes and examples. Under **Completion quotes**, import or export the same JSON format as Web, and tap **Save quotes** to apply the draft.
 
 ### Develop and test
 

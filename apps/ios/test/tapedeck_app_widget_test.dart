@@ -72,7 +72,7 @@ void main() {
     expect(find.text('Completion quotes'), findsOneWidget);
     expect(find.text('Your media'), findsOneWidget);
     expect(find.text('Add audio files'), findsOneWidget);
-    expect(find.text('Add folder'), findsOneWidget);
+    expect(find.text('Add folder'), findsNothing);
     expect(find.text('TapeDeck 1.2.0 (build 8)'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -116,68 +116,64 @@ void main() {
     expect(find.text('12 minutes'), findsOneWidget);
   });
 
-  testWidgets(
-    'files and folders require a theme form and report mixed results',
-    (tester) async {
-      final importer = FakeImporter(
-        files: [source('First.wav'), source('Second.mp3')],
-        folder: [
-          source('Focus/Alice/Semi-Guided Andy 120 min.wav'),
-          source('Focus/Bob/Semi-Guided Andy 120 min.wav'),
-          source('Focus/Bob/Semi-Guided Andy 120 min.wav'),
-          source('Focus/notes.txt'),
-          source('Focus/error.wav'),
-        ],
-      );
-      final media = FakeMedia();
-      await tester.pumpWidget(
-        TapeDeckApp(
-          home: TapeDeckHomePage.test(
-            importer: importer,
-            media: media,
-            audioController: FakeAudioController(),
-          ),
+  testWidgets('multi-file imports ask for a theme and report mixed results', (
+    tester,
+  ) async {
+    final importer = FakeImporter(
+      files: [source('First.wav'), source('Second.mp3')],
+    );
+    final media = FakeMedia();
+    await tester.pumpWidget(
+      TapeDeckApp(
+        home: TapeDeckHomePage.test(
+          importer: importer,
+          media: media,
+          audioController: FakeAudioController(),
         ),
-      );
-      await tapText(tester, 'Settings');
-      await tapText(tester, 'Add audio files');
-      expect(find.text('Import 2 audio files'), findsOneWidget);
-      await tapText(tester, 'Cancel');
-      expect(media.copied, isEmpty);
-      expect(importer.releases, 1);
-      await tapText(tester, 'Add audio files');
-      await tapText(tester, 'Start import');
-      expect(find.text('2 added · 0 skipped · 0 failed'), findsOneWidget);
-      expect(media.copied['First.wav']?.category, '');
+      ),
+    );
+    await tapText(tester, 'Settings');
+    await tapText(tester, 'Add audio files');
+    expect(find.text('Import 2 audio files'), findsOneWidget);
+    await tapText(tester, 'Cancel');
+    expect(media.copied, isEmpty);
+    expect(importer.releases, 1);
+    await tapText(tester, 'Add audio files');
+    await tapText(tester, 'Start import');
+    expect(find.text('2 added · 0 skipped · 0 failed'), findsOneWidget);
+    expect(media.copied['First.wav']?.category, '');
 
-      await tapText(tester, 'Add folder');
-      expect(find.text('Import 4 audio files'), findsOneWidget);
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Tape theme'),
-        'Quiet time',
-      );
-      await tapText(tester, 'Start import');
-      expect(find.text('2 added · 2 skipped · 1 failed'), findsOneWidget);
-      expect(
-        find.text('Skipped: 1 unsupported, 1 already in use.'),
-        findsOneWidget,
-      );
-      expect(
-        find.text('Focus/error.wav: The audio file is empty.'),
-        findsOneWidget,
-      );
-      expect(importer.releases, 3);
-      expect(
-        media.copied.keys,
-        contains('Focus/Alice/Semi-Guided Andy 120 min.wav'),
-      );
-      await back(tester);
-      expect(find.text('OTHER'), findsOneWidget);
-      expect(find.text('QUIET TIME'), findsOneWidget);
-      expect(find.text('FOCUS'), findsNothing);
-      expect(find.text('Semi-Guided Andy 120 min'), findsNWidgets(2));
-    },
-  );
+    importer.files = [
+      source('Semi-Guided Andy 120 min.wav'),
+      source('Third.wav'),
+      source('First.wav'),
+      source('notes.txt'),
+      source('error.wav'),
+    ];
+    await tapText(tester, 'Add audio files');
+    expect(find.text('Import 4 audio files'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Tape theme'),
+      'Quiet time',
+    );
+    await tapText(tester, 'Start import');
+    expect(find.text('2 added · 2 skipped · 1 failed'), findsOneWidget);
+    expect(
+      find.text('Skipped: 1 unsupported, 1 already in use.'),
+      findsOneWidget,
+    );
+    expect(find.text('error.wav: The audio file is empty.'), findsOneWidget);
+    expect(importer.releases, 3);
+    expect(media.copied['First.wav']?.category, '');
+    expect(
+      media.copied['Semi-Guided Andy 120 min.wav']?.category,
+      'Quiet time',
+    );
+    await back(tester);
+    expect(find.text('OTHER'), findsOneWidget);
+    expect(find.text('QUIET TIME'), findsOneWidget);
+    expect(find.text('Semi-Guided Andy 120 min'), findsOneWidget);
+  });
 
   testWidgets(
     'edits and removes personal audio and examples without a dialog',
@@ -361,15 +357,12 @@ class FakeMedia extends TapeMedia {
 }
 
 class FakeImporter implements TapeDeckImporter {
-  FakeImporter({this.files, this.folder});
-  final List<ImportedAudioSource>? files;
-  final List<ImportedAudioSource>? folder;
+  FakeImporter({this.files});
+  List<ImportedAudioSource>? files;
   int releases = 0;
 
   @override
   Future<List<ImportedAudioSource>?> importFiles() async => files;
-  @override
-  Future<List<ImportedAudioSource>?> importFolder() async => folder;
   @override
   Future<void> release() async {
     releases++;

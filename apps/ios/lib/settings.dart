@@ -461,11 +461,9 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Future<void> _importAudio({required bool folder}) => _perform(() async {
+  Future<void> _importAudio() => _perform(() async {
     try {
-      final selection = await (folder
-          ? widget.importer.importFolder()
-          : widget.importer.importFiles());
+      final selection = await widget.importer.importFiles();
       if (!mounted || selection == null) return null;
       final files = selection
           .where((source) => isAudioPath(source.displayPath))
@@ -522,21 +520,13 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _mediaList() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          FilledButton.icon(
-            onPressed: _busy ? null : () => _importAudio(folder: false),
-            icon: const Icon(Icons.upload_file),
-            label: const Text('Add audio files'),
-          ),
-          OutlinedButton.icon(
-            onPressed: _busy ? null : () => _importAudio(folder: true),
-            icon: const Icon(Icons.folder_open),
-            label: const Text('Add folder'),
-          ),
-        ],
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: FilledButton.icon(
+          onPressed: _busy ? null : _importAudio,
+          icon: const Icon(Icons.upload_file),
+          label: const Text('Add audio files'),
+        ),
       ),
       if (_progress case (:final current, :final total)) ...[
         const SizedBox(height: 8),

@@ -41,7 +41,6 @@ class ImportedAudioSource {
 
 abstract class TapeDeckImporter {
   Future<List<ImportedAudioSource>?> importFiles();
-  Future<List<ImportedAudioSource>?> importFolder();
   Future<void> release();
 }
 
@@ -49,16 +48,8 @@ class PlatformTapeDeckImporter implements TapeDeckImporter {
   const PlatformTapeDeckImporter();
 
   @override
-  Future<List<ImportedAudioSource>?> importFiles() => _pick(folder: false);
-
-  @override
-  Future<List<ImportedAudioSource>?> importFolder() => _pick(folder: true);
-
-  Future<List<ImportedAudioSource>?> _pick({required bool folder}) async {
-    final selection = await _files.invokeListMethod<String>(
-      'pickAudio',
-      folder,
-    );
+  Future<List<ImportedAudioSource>?> importFiles() async {
+    final selection = await _files.invokeListMethod<String>('pickAudio');
     if (selection == null) return null;
     return [
       for (final (id, path) in selection.indexed)

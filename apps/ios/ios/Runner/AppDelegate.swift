@@ -28,7 +28,6 @@ import UniformTypeIdentifiers
 /// Dart access to files provided by iCloud Drive or another Files provider.
 private final class TapeDeckFiles: NSObject, UIDocumentPickerDelegate {
   private var pickerResult: FlutterResult?
-  private var pickingFolder = false
   private var sources: [URL] = []
   private var scopes: [URL] = []
   private let worker = DispatchQueue(label: "tapedeck.files", qos: .userInitiated)
@@ -44,17 +43,15 @@ private final class TapeDeckFiles: NSObject, UIDocumentPickerDelegate {
         result(FlutterError(code: "picker_unavailable", message: "Could not open Files.", details: nil))
         return
       }
-      pickingFolder = (call.arguments as? Bool) == true
       let extensions = ["mp3", "m4a", "m4b", "mp4", "aac", "wav", "wave", "aif", "aiff", "ogg", "oga", "flac", "opus", "weba"]
       let picker: UIDocumentPickerViewController
       if #available(iOS 14.0, *) {
-        let types: [UTType] = pickingFolder ? [.folder] : [.audio, .mpeg4Movie] + extensions.compactMap { UTType(filenameExtension: $0) }
+        let types: [UTType] = [.audio, .mpeg4Movie] + extensions.compactMap { UTType(filenameExtension: $0) }
         picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
       } else {
-        let types = pickingFolder ? ["public.folder"] : ["public.audio", "public.mpeg-4"]
-        picker = UIDocumentPickerViewController(documentTypes: types, in: .open)
+        picker = UIDocumentPickerViewController(documentTypes: ["public.audio", "public.mpeg-4"], in: .open)
       }
-      picker.allowsMultipleSelection = !pickingFolder
+      picker.allowsMultipleSelection = true
       picker.delegate = self
       pickerResult = result
       presenter.present(picker, animated: true)
@@ -104,55 +101,9 @@ private final class TapeDeckFiles: NSObject, UIDocumentPickerDelegate {
       return
     }
     scopes = urls.filter { $0.startAccessingSecurityScopedResource() }
-    let folder = pickingFolder
-    worker.async {
-      do {
-        let entries: [(String, URL)]
-        if folder, let root = urls.first {
-          entries = try self.folderEntries(root)
-        } else {
-          entries = urls.map { ($0.lastPathComponent, $0) }
-        }
-        DispatchQueue.main.async {
-          self.sources = entries.map { $0.1 }
-          self.pickerResult = nil
-          result(entries.map { $0.0 })
-        }
-      } catch {
-        DispatchQueue.main.async {
-          self.pickerResult = nil
-          self.release()
-          result(self.error(error))
-        }
-      }
-    }
-  }
-
-  private func folderEntries(_ root: URL) throws -> [(String, URL)] {
-    var entries: [(String, URL)] = []
-    try coordinate(root) { folder in
-      let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey]
-      var scanError: Error?
-      guard let items = FileManager.default.enumerator(
-        at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants],
-        errorHandler: { _, error in scanError = error; return false }
-      ) else { throw ImportError.invalidFile }
-      let prefix = folder.standardizedFileURL.pathComponents.count
-      for case let file as URL in items {
-        let info = try file.resourceValues(forKeys: Set(keys))
-        if info.isSymbolicLink == true {
-          items.skipDescendants()
-          continue
-        }
-        guard info.isRegularFile == true else { continue }
-        let relative = file.standardizedFileURL.pathComponents.dropFirst(prefix)
-        let originalURL = relative.reduce(root) { $0.appendingPathComponent($1) }
-        let displayPath = ([root.lastPathComponent] + Array(relative)).joined(separator: "/")
-        entries.append((displayPath, originalURL))
-      }
-      if let scanError { throw scanError }
-    }
-    return entries.sorted { $0.0.localizedStandardCompare($1.0) == .orderedAscending }
+    sources = urls
+    pickerResult = nil
+    result(urls.map { $0.lastPathComponent })
   }
 
   private func coordinate(_ url: URL, action: @escaping (URL) throws -> Void) throws {
@@ -190,7 +141,7 @@ private final class TapeDeckFiles: NSObject, UIDocumentPickerDelegate {
 
     var errorDescription: String? {
       switch self {
-      case .invalidFile: return "The selected file or folder could not be read."
+      case .invalidFile: return "The selected file could not be read."
       case .emptyFile: return "The audio file is empty."
       case .tooLarge: return "The audio file exceeds 512 MiB."
       }
