@@ -2,516 +2,377 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
-import 'package:tapedeck_ios/tapedeck_core.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tapedeck_ios/local_media.dart';
 import 'package:tapedeck_ios/main.dart';
+import 'package:tapedeck_ios/tapedeck_core.dart';
+
+const sample = Track(
+  slug: 'sample-soft-chimes',
+  title: 'Soft Chimes',
+  category: 'Sample tapes',
+  teacher: 'Ambient',
+  filePath: '/app/Documents/TapeDeckSamples/soft-chimes.wav',
+  durationSeconds: 8,
+);
+
+final personal = Track.fromImportedPath(
+  '/app/Documents/TapeDeckMedia/Focus/Alice/Semi-Guided Andy 120 min.wav',
+  displayPath: 'Focus/Alice/Semi-Guided Andy 120 min.wav',
+  category: 'Relaxation',
+);
+
+Future<void> tapText(WidgetTester tester, String label) async {
+  final target = find.text(label).last;
+  await tester.ensureVisible(target);
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+Future<void> tapIcon(WidgetTester tester, String label) async {
+  final target = find.byTooltip(label);
+  await tester.ensureVisible(target);
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+Future<void> back(WidgetTester tester) async {
+  await tester.pageBack();
+  await tester.pumpAndSettle();
+}
+
+ImportedAudioSource source(String name) =>
+    ImportedAudioSource(displayPath: name, copyTo: (_) async {});
 
 void main() {
-  testWidgets('empty library offers file import and sample tapes', (
+  testWidgets('empty library opens mobile settings with version and imports', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      TapeDeckApp(home: TapeDeckHomePage.test(initialTracks: const [])),
-    );
-    await tester.pump(const Duration(milliseconds: 250));
-
-    expect(find.text('The Time of Mindfulness'), findsNothing);
-    expect(find.text('0 minutes'), findsOneWidget);
-    expect(find.text('Import files'), findsOneWidget);
-    expect(find.text('Try sample tapes'), findsOneWidget);
-    expect(find.text('Import from folder'), findsNothing);
-    expect(
-      find.textContaining('select audio files, review time, then tap Save'),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('sample tapes are opt-in and importing twice is harmless', (
-    tester,
-  ) async {
-    final importer = FakeImporter(files: []);
-    const sample = Track(
-      slug: 'sample-soft-chimes',
-      title: 'Soft Chimes',
-      category: 'Sample tapes',
-      teacher: 'Ambient',
-      filePath: '/tmp/soft-chimes.wav',
-      durationSeconds: 8,
-    );
-    await tester.pumpWidget(
-      TapeDeckApp(
-        home: TapeDeckHomePage.test(
-          importer: importer,
-          sampleLoader: () async => [sample],
-        ),
-      ),
-    );
-    expect(find.text('Soft Chimes'), findsNothing);
-    for (var attempt = 0; attempt < 2; attempt++) {
-      await tester.tap(find.text('Try sample tapes'));
-      await tester.pumpAndSettle();
-      expect(find.text('Soft Chimes'), findsOneWidget);
-      expect(find.text('0 minutes'), findsOneWidget);
-    }
-    expect(importer.fileImportCalls, 0);
-  });
-
-  testWidgets('a long listening total stays centered on a narrow screen', (
-    tester,
-  ) async {
+    tester.view.physicalSize = const Size(375, 750);
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(320, 640);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('tapedeck/ios_files');
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'buildVersion');
+      return '1.2.0 (build 8)';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      TapeDeckApp(
+        home: TapeDeckHomePage.test(audioController: FakeAudioController()),
+      ),
+    );
+    expect(find.text('0 minutes'), findsOneWidget);
+    expect(find.text('Try sample tapes'), findsOneWidget);
+    await tapText(tester, 'Settings');
+    expect(find.text('Completion quotes'), findsOneWidget);
+    expect(find.text('Your media'), findsOneWidget);
+    expect(find.text('Add audio files'), findsOneWidget);
+    expect(find.text('Add folder'), findsOneWidget);
+    expect(find.text('TapeDeck 1.2.0 (build 8)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
+  testWidgets('settings changes app theme and edits the listening total', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       TapeDeckApp(
         home: TapeDeckHomePage.test(
-          initialTracks: const [],
+          audioController: FakeAudioController(),
           initialState: const TapeDeckState(
-            totalSeconds: 74_074_020,
+            totalSeconds: 74074020,
             recents: [],
           ),
         ),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 250));
-
     final total = find.text('1234567 minutes');
-    final editTime = find.byTooltip('Edit mindfulness time');
-    final editQuotes = find.byTooltip('Edit end session quotes');
-    expect(tester.widget<Text>(total).textAlign, TextAlign.center);
     expect(tester.getCenter(total).dx, 160);
+    await tapText(tester, 'Settings');
+    await tester.tap(find.byType(DropdownButton<ThemeMode>));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Light');
     expect(
-      tester.getTopRight(editTime).dx,
-      lessThanOrEqualTo(tester.getTopLeft(total).dx),
+      Theme.of(tester.element(find.text('App theme'))).brightness,
+      Brightness.light,
     );
-    expect(
-      tester.getTopLeft(editQuotes).dx,
-      greaterThanOrEqualTo(tester.getTopRight(total).dx),
-    );
-  });
-
-  testWidgets('mindfulness total can be edited from the library', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      TapeDeckApp(home: TapeDeckHomePage.test(initialTracks: const [])),
-    );
-    await tester.pump(const Duration(milliseconds: 250));
-
-    await tester.tap(find.byTooltip('Edit mindfulness time'));
-    await tester.pump(const Duration(milliseconds: 250));
-
-    expect(find.text('Edit mindfulness time'), findsOneWidget);
-    await tester.enterText(find.byType(TextFormField), '12');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    tester.testTextInput.hide();
-    await tester.pump(const Duration(milliseconds: 250));
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-    await tester.pump(const Duration(milliseconds: 250));
-
+    await tapIcon(tester, 'Edit listening total');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Minutes'), '12');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Seconds'), '61');
+    await tapText(tester, 'Save total');
+    expect(find.text('Enter seconds from 0 to 59.'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, 'Seconds'), '15');
+    await tapText(tester, 'Save total');
+    await back(tester);
     expect(find.text('12 minutes'), findsOneWidget);
   });
 
-  test('bundled initial mindfulness time starts from zero', () async {
+  testWidgets(
+    'files and folders require a theme form and report mixed results',
+    (tester) async {
+      final importer = FakeImporter(
+        files: [source('First.wav'), source('Second.mp3')],
+        folder: [
+          source('Focus/Alice/Semi-Guided Andy 120 min.wav'),
+          source('Focus/Bob/Semi-Guided Andy 120 min.wav'),
+          source('Focus/Bob/Semi-Guided Andy 120 min.wav'),
+          source('Focus/notes.txt'),
+          source('Focus/error.wav'),
+        ],
+      );
+      final media = FakeMedia();
+      await tester.pumpWidget(
+        TapeDeckApp(
+          home: TapeDeckHomePage.test(
+            importer: importer,
+            media: media,
+            audioController: FakeAudioController(),
+          ),
+        ),
+      );
+      await tapText(tester, 'Settings');
+      await tapText(tester, 'Add audio files');
+      expect(find.text('Import 2 audio files'), findsOneWidget);
+      await tapText(tester, 'Cancel');
+      expect(media.copied, isEmpty);
+      expect(importer.releases, 1);
+      await tapText(tester, 'Add audio files');
+      await tapText(tester, 'Start import');
+      expect(find.text('2 added · 0 skipped · 0 failed'), findsOneWidget);
+      expect(media.copied['First.wav']?.category, '');
+
+      await tapText(tester, 'Add folder');
+      expect(find.text('Import 4 audio files'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Tape theme'),
+        'Quiet time',
+      );
+      await tapText(tester, 'Start import');
+      expect(find.text('2 added · 2 skipped · 1 failed'), findsOneWidget);
+      expect(
+        find.text('Skipped: 1 unsupported, 1 already in use.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Focus/error.wav: The audio file is empty.'),
+        findsOneWidget,
+      );
+      expect(importer.releases, 3);
+      expect(
+        media.copied.keys,
+        contains('Focus/Alice/Semi-Guided Andy 120 min.wav'),
+      );
+      await back(tester);
+      expect(find.text('OTHER'), findsOneWidget);
+      expect(find.text('QUIET TIME'), findsOneWidget);
+      expect(find.text('FOCUS'), findsNothing);
+      expect(find.text('Semi-Guided Andy 120 min'), findsNWidgets(2));
+    },
+  );
+
+  testWidgets(
+    'edits and removes personal audio and examples without a dialog',
+    (tester) async {
+      final media = FakeMedia();
+      await tester.pumpWidget(
+        TapeDeckApp(
+          home: TapeDeckHomePage.test(
+            initialTracks: [personal, sample],
+            initialState: TapeDeckState(
+              totalSeconds: 0,
+              recents: [sample.slug, personal.slug],
+            ),
+            audioController: FakeAudioController(),
+            media: media,
+          ),
+        ),
+      );
+      expect(find.text('RECENTLY PLAYED'), findsOneWidget);
+      await tapText(tester, 'Settings');
+      await tapIcon(tester, 'Edit ${personal.title}');
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Title'),
+        'Evening session',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Tape theme'),
+        'Evening',
+      );
+      await tapText(tester, 'Save tape');
+      expect(find.text('Evening session'), findsOneWidget);
+      await tapIcon(tester, 'Remove Soft Chimes');
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Example removed.'), findsOneWidget);
+      await tapIcon(tester, 'Delete Evening session');
+      expect(find.text('Audio deleted.'), findsOneWidget);
+      expect(media.removed, [sample.slug, personal.slug]);
+      await back(tester);
+      expect(find.text('Soft Chimes'), findsNothing);
+      expect(find.text('Evening session'), findsNothing);
+      expect(find.text('RECENTLY PLAYED'), findsNothing);
+    },
+  );
+
+  testWidgets('sample tapes are opt-in and can be added back after removal', (
+    tester,
+  ) async {
+    final media = FakeMedia();
+    await tester.pumpWidget(
+      TapeDeckApp(
+        home: TapeDeckHomePage.test(
+          audioController: FakeAudioController(),
+          media: media,
+          sampleLoader: () async => [sample],
+        ),
+      ),
+    );
+    expect(find.text('Soft Chimes'), findsNothing);
+    await tapText(tester, 'Try sample tapes');
+    await tapText(tester, 'Try sample tapes');
+    expect(find.text('Soft Chimes'), findsOneWidget);
+    await tapText(tester, 'Settings');
+    await tapIcon(tester, 'Remove Soft Chimes');
+    await back(tester);
+    await tapText(tester, 'Try sample tapes');
+    expect(find.text('Soft Chimes'), findsOneWidget);
+  });
+
+  testWidgets(
+    'quote JSON imports into a draft, exports, saves, and appears after playback',
+    (tester) async {
+      final player = FakeAudioController();
+      var incoming = 'invalid JSON';
+      String? exported;
+      await tester.pumpWidget(
+        TapeDeckApp(
+          home: TapeDeckHomePage.test(
+            initialTracks: [personal],
+            audioController: player,
+            initialQuotes: const [Quote(text: 'Original.', author: 'TapeDeck')],
+            quoteFiles: (
+              pick: () async => incoming,
+              save: (json) async {
+                exported = json;
+              },
+            ),
+          ),
+        ),
+      );
+      await tapText(tester, 'Settings');
+      await tapText(tester, 'Import JSON');
+      expect(find.text('Choose a valid JSON file.'), findsOneWidget);
+      expect(find.text('Original.'), findsOneWidget);
+      incoming = '[{"text":"Custom calm.","author":"Alex"}]';
+      await tapText(tester, 'Import JSON');
+      expect(find.text('1 quote · Unsaved changes'), findsOneWidget);
+      await tapText(tester, 'Export JSON');
+      expect(jsonDecode(exported!), jsonDecode(incoming));
+      await tapText(tester, 'Save quotes');
+      await back(tester);
+      await tapText(tester, personal.title);
+      player.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(find.text('Custom calm.'), findsOneWidget);
+      expect(find.text('Alex'), findsOneWidget);
+      expect(find.text('SESSION COMPLETE'), findsOneWidget);
+      await tapText(tester, 'Done');
+      expect(find.text('SESSION COMPLETE'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'playback controls, seek, and now-playing bar work from the library',
+    (tester) async {
+      final player = FakeAudioController();
+      await tester.pumpWidget(
+        TapeDeckApp(
+          home: TapeDeckHomePage.test(
+            initialTracks: [personal],
+            audioController: player,
+          ),
+        ),
+      );
+      expect(find.text('2:00:00'), findsOneWidget);
+      await tapText(tester, personal.title);
+      expect(player.openedPath, personal.filePath);
+      expect(find.text('RELAXATION · ALICE'), findsOneWidget);
+      final slider = find.byType(Slider);
+      final gesture = await tester.startGesture(tester.getCenter(slider));
+      await gesture.moveBy(const Offset(100, 0));
+      await tester.pump();
+      expect(player.seekCalls, 0);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(player.seekCalls, 1);
+      await tester.tap(find.byIcon(Icons.pause_rounded));
+      await tester.pumpAndSettle();
+      expect(player.pauseCalls, 1);
+      await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      expect(find.text('Open player'), findsOneWidget);
+      await tapText(tester, 'Open player');
+      expect(find.text('RELAXATION · ALICE'), findsOneWidget);
+    },
+  );
+
+  test('bundled listening state starts at zero', () async {
     final raw = await rootBundle.loadString('assets/data/initial_state.json');
     final state = TapeDeckState.fromJson(
       jsonDecode(raw) as Map<String, dynamic>,
     );
-
     expect(state.totalSeconds, 0);
     expect(state.recents, isEmpty);
   });
+}
 
-  testWidgets(
-    'file import opens review, lets user edit minutes, then saves track',
-    (tester) async {
-      final importer = FakeImporter(
-        files: [
-          ImportedAudioSource(
-            sourcePath: '/tmp/Guided Sample 15 min.mp3',
-            displayPath: 'Guided Sample 15 min.mp3',
-          ),
-        ],
-      );
+class FakeMedia extends TapeMedia {
+  final copied = <String, Track>{};
+  final removed = <String>[];
 
-      await tester.pumpWidget(
-        TapeDeckApp(
-          home: TapeDeckHomePage.test(
-            initialTracks: const [],
-            importer: importer,
-          ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 250));
-
-      await tester.tap(find.text('Import files'));
-      await tester.pump(const Duration(seconds: 1));
-
-      expect(importer.fileImportCalls, 1);
-      expect(find.text('Review imported files'), findsOneWidget);
-      expect(find.text('Save'), findsOneWidget);
-      expect(find.text('Sample 15 min'), findsOneWidget);
-      expect(find.byType(TextFormField), findsOneWidget);
-      expect(find.text('IMPORTED'), findsNothing);
-
-      await tester.enterText(find.byType(TextFormField), '20');
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      tester.testTextInput.hide();
-      await tester.pump(const Duration(milliseconds: 250));
-      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-      await tester.pump(const Duration(seconds: 1));
-
-      expect(find.text('Review imported files'), findsNothing);
-      expect(find.text('Sample 15 min'), findsOneWidget);
-      expect(find.text('20:00'), findsOneWidget);
-      expect(find.text('Imported 1 audio file(s).'), findsOneWidget);
-    },
-  );
-
-  testWidgets('duplicate imports are skipped instead of duplicated', (
-    tester,
-  ) async {
-    final existing = Track.fromImportedPath(
-      '/tmp/existing/Guided Sample 15 min.mp3',
-      displayPath: 'media/Guided/Sample/Guided Sample 15 min.mp3',
+  @override
+  Future<Track?> copy(ImportedAudioSource source, String category) async {
+    final path = source.displayPath;
+    if (path.endsWith('error.wav')) {
+      throw const FormatException('The audio file is empty.');
+    }
+    if (copied.containsKey(path)) return null;
+    return copied[path] = Track.fromImportedPath(
+      '/documents/$path',
+      displayPath: path,
+      category: category,
     );
-    final importer = FakeImporter(
-      files: [
-        ImportedAudioSource(
-          sourcePath: '/tmp/new-copy/Guided Sample 15 min.mp3',
-          displayPath: 'media/Guided/Sample/Guided Sample 15 min.mp3',
-        ),
-      ],
-    );
+  }
 
-    await tester.pumpWidget(
-      TapeDeckApp(
-        home: TapeDeckHomePage.test(
-          initialTracks: [existing],
-          importer: importer,
-        ),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 250));
-
-    await tester.tap(find.text('Import files'));
-    await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-    await tester.pump(const Duration(seconds: 1));
-
-    expect(find.text('Sample 15 min'), findsOneWidget);
-    expect(find.text('Skipped 1 duplicate audio file(s).'), findsOneWidget);
-  });
-
-  testWidgets('opening player hides import notice bar', (tester) async {
-    final importer = FakeImporter(
-      files: [
-        ImportedAudioSource(
-          sourcePath: '/tmp/Guided Sample 15 min.mp3',
-          displayPath: 'Guided Sample 15 min.mp3',
-        ),
-      ],
-    );
-    final player = FakeAudioController();
-
-    await tester.pumpWidget(
-      TapeDeckApp(
-        home: TapeDeckHomePage.test(
-          initialTracks: const [],
-          importer: importer,
-          audioController: player,
-        ),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 250));
-
-    await tester.tap(find.text('Import files'));
-    await tester.pump(const Duration(seconds: 1));
-    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('Imported 1 audio file(s).'), findsOneWidget);
-
-    await tester.tap(find.text('Sample 15 min').first);
-    await tester.pump();
-
-    expect(find.text('Imported 1 audio file(s).'), findsNothing);
-    expect(find.text('IMPORTED'), findsWidgets);
-  });
-
-  testWidgets(
-    'file import accepts iOS temp paths when display filename has audio extension',
-    (tester) async {
-      final importer = FakeImporter(
-        files: [
-          ImportedAudioSource(
-            sourcePath: '/private/var/mobile/Containers/Data/tmp/ABC123',
-            displayPath: 'Semi-Guided Sample 15 min.mp3',
-          ),
-        ],
-      );
-
-      await tester.pumpWidget(
-        TapeDeckApp(
-          home: TapeDeckHomePage.test(
-            initialTracks: const [],
-            importer: importer,
-          ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 250));
-
-      await tester.tap(find.text('Import files'));
-      await tester.pump(const Duration(seconds: 1));
-
-      expect(find.text('Sample 15 min'), findsOneWidget);
-      expect(
-        find.textContaining('No supported audio files found'),
-        findsNothing,
-      );
-
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      tester.testTextInput.hide();
-      await tester.pump(const Duration(milliseconds: 250));
-      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
-      await tester.pump(const Duration(seconds: 1));
-
-      expect(find.text('IMPORTED'), findsOneWidget);
-    },
-  );
-
-  testWidgets('library records show duration without editable time buttons', (
-    tester,
-  ) async {
-    final track = Track.fromImportedPath(
-      '/tmp/Guided Sample 15 min.mp3',
-      displayPath: 'media/Guided/Sample/Guided Sample 15 min.mp3',
-    );
-
-    await tester.pumpWidget(
-      TapeDeckApp(home: TapeDeckHomePage.test(initialTracks: [track])),
-    );
-    await tester.pump(const Duration(milliseconds: 250));
-
-    expect(find.text('15:00'), findsOneWidget);
-    expect(find.byTooltip('Edit time'), findsNothing);
-  });
-
-  testWidgets('end session quotes can be added and used', (tester) async {
-    final player = FakeAudioController();
-    final track = Track.fromImportedPath(
-      '/tmp/Guided Sample 5 min.mp3',
-      displayPath: 'media/Guided/Sample/Guided Sample 5 min.mp3',
-    );
-
-    await tester.pumpWidget(
-      TapeDeckApp(
-        home: TapeDeckHomePage.test(
-          initialTracks: [track],
-          initialQuotes: const [],
-          audioController: player,
-        ),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 250));
-
-    await tester.tap(find.byTooltip('Edit end session quotes'));
-    await tester.pump(const Duration(milliseconds: 250));
-
-    expect(find.text('End session quotes'), findsOneWidget);
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Quote text'),
-      'Custom calm.',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Author'),
-      'Alex',
-    );
-    await tester.tap(find.widgetWithText(FilledButton, 'Save quotes'));
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Sample 5 min').first);
-    await tester.pump(const Duration(seconds: 1));
-    player.complete();
-    await tester.pump(const Duration(milliseconds: 250));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Custom calm.'), findsOneWidget);
-    expect(find.text('Alex'), findsOneWidget);
-  });
-
-  testWidgets(
-    'opening a track shows player sheet and play button toggles between pause and play',
-    (tester) async {
-      final player = FakeAudioController();
-      final track = Track.fromImportedPath(
-        '/tmp/Guided Sample 15 min.mp3',
-        displayPath: 'media/Guided/Sample/Guided Sample 15 min.mp3',
-      );
-
-      await tester.pumpWidget(
-        TapeDeckApp(
-          home: TapeDeckHomePage.test(
-            initialTracks: [track],
-            audioController: player,
-          ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 250));
-
-      await tester.tap(find.text('Sample 15 min').first);
-      await tester.pump();
-      expect(find.text('GUIDED · SAMPLE'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
-      expect(player.openedPath, track.filePath);
-
-      await tester.ensureVisible(find.byIcon(Icons.pause_rounded));
-      await tester.tap(find.byIcon(Icons.pause_rounded));
-      await tester.pump(const Duration(seconds: 1));
-
-      expect(player.pauseCalls, 1);
-      expect(find.byIcon(Icons.play_arrow_rounded), findsWidgets);
-    },
-  );
-
-  testWidgets('closing player while playing shows bar that reopens player', (
-    tester,
-  ) async {
-    final player = FakeAudioController();
-    final track = Track.fromImportedPath(
-      '/tmp/Guided Sample 5 min.mp3',
-      displayPath: 'media/Guided/Sample/Guided Sample 5 min.mp3',
-    );
-
-    await tester.pumpWidget(
-      TapeDeckApp(
-        home: TapeDeckHomePage.test(
-          initialTracks: [track],
-          audioController: player,
-        ),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 250));
-
-    await tester.tap(find.text('Sample 5 min').first);
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.text('GUIDED · SAMPLE'), findsOneWidget);
-
-    await tester.tap(find.byIcon(Icons.close));
-    await tester.pumpAndSettle();
-
-    expect(player.playing, isTrue);
-    expect(find.text('Open player'), findsOneWidget);
-    expect(find.text('GUIDED · SAMPLE'), findsNothing);
-
-    await tester.tap(find.text('Open player'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('GUIDED · SAMPLE'), findsOneWidget);
-  });
-
-  testWidgets('scrubbing previews position and seeks only after release', (
-    tester,
-  ) async {
-    final player = FakeAudioController();
-    final track = Track.fromImportedPath(
-      '/tmp/Guided Sample 5 min.mp3',
-      displayPath: 'media/Guided/Sample/Guided Sample 5 min.mp3',
-    );
-
-    await tester.pumpWidget(
-      TapeDeckApp(
-        home: TapeDeckHomePage.test(
-          initialTracks: [track],
-          audioController: player,
-        ),
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 250));
-
-    await tester.tap(find.text('Sample 5 min').first);
-    await tester.pump(const Duration(seconds: 1));
-
-    final slider = find.byType(Slider);
-    expect(slider, findsOneWidget);
-    final gesture = await tester.startGesture(tester.getCenter(slider));
-    await gesture.moveBy(const Offset(140, 0));
-    await tester.pump();
-
-    expect(player.seekCalls, 0);
-    await gesture.up();
-    await tester.pumpAndSettle();
-    expect(player.seekCalls, 1);
-  });
-
-  testWidgets(
-    'completed playback closes player before showing completion quote',
-    (tester) async {
-      final player = FakeAudioController();
-      final track = Track.fromImportedPath(
-        '/tmp/Guided Sample 5 min.mp3',
-        displayPath: 'media/Guided/Sample/Guided Sample 5 min.mp3',
-      );
-
-      await tester.pumpWidget(
-        TapeDeckApp(
-          home: TapeDeckHomePage.test(
-            initialTracks: [track],
-            initialQuotes: const [
-              Quote(text: 'Done breathing.', author: 'TapeDeck'),
-            ],
-            audioController: player,
-          ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 250));
-
-      await tester.tap(find.text('Sample 5 min').first);
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
-
-      player.complete();
-      await tester.pump(const Duration(milliseconds: 250));
-      await tester.pumpAndSettle();
-
-      expect(find.byIcon(Icons.pause_rounded), findsNothing);
-      expect(find.text('Done breathing.'), findsOneWidget);
-      expect(find.text('SESSION COMPLETE'), findsOneWidget);
-      expect(find.text('THE TIME OF MINDFULNESS'), findsNothing);
-      final total = find.descendant(
-        of: find.byType(Dialog),
-        matching: find.text('15 minutes'),
-      );
-      expect(total, findsOneWidget);
-      expect(
-        tester.getCenter(total).dx,
-        tester.getCenter(find.byType(Dialog)).dx,
-      );
-      expect(find.widgetWithText(TextButton, 'Edit'), findsNothing);
-
-      await tester.tap(find.widgetWithText(FilledButton, 'Done'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('SESSION COMPLETE'), findsNothing);
-      expect(find.text('Sample 5 min'), findsWidgets);
-    },
-  );
+  @override
+  Future<void> remove(Track track) async => removed.add(track.slug);
 }
 
 class FakeImporter implements TapeDeckImporter {
-  FakeImporter({this.files = const []});
-
-  final List<ImportedAudioSource> files;
-  int fileImportCalls = 0;
+  FakeImporter({this.files, this.folder});
+  final List<ImportedAudioSource>? files;
+  final List<ImportedAudioSource>? folder;
+  int releases = 0;
 
   @override
-  Future<List<ImportedAudioSource>> importFiles() async {
-    fileImportCalls += 1;
-    await Future<void>.delayed(Duration.zero);
-    return files;
+  Future<List<ImportedAudioSource>?> importFiles() async => files;
+  @override
+  Future<List<ImportedAudioSource>?> importFolder() async => folder;
+  @override
+  Future<void> release() async {
+    releases++;
   }
 }
 
@@ -530,19 +391,14 @@ class FakeAudioController implements TapeDeckAudioController {
 
   @override
   Stream<Duration> get positionStream => _position.stream;
-
   @override
   Stream<Duration?> get durationStream => _duration.stream;
-
   @override
   Stream<TapeDeckPlayerState> get playerStateStream => _state.stream;
-
   @override
   TapeDeckPlayerState get playerState => current;
-
   @override
   bool get playing => current.playing;
-
   @override
   Future<void> open(String filePath) async {
     openedPath = filePath;

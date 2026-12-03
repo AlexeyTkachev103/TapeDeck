@@ -96,7 +96,9 @@ flutter test --no-pub
 
 ## iOS
 
-TapeDeck for iOS works offline, with no web server or login. It starts with an empty library and zero listening time. Import audio through the iOS Files picker; imported copies are stored in the app's documents directory. Tap **Try sample tapes** to add the bundled examples without importing files. Tapping again doesn't add duplicates.
+TapeDeck for iOS works offline, with no web server or login. It starts with an empty library and zero listening time. Tap **Try sample tapes** to add the bundled examples without duplicates.
+
+Open **Settings** from the library to switch light/dark mode or edit your listening total. Under **Your media**, choose **Add audio files** or **Add folder** to import through iOS Files. Choose one tape theme for the batch or leave it blank for **Other**. Folder imports preserve subfolders; the app copies audio into its documents directory and keeps the originals untouched. Use the edit or trash button to manage tapes and examples. Under **Completion quotes**, import or export the same JSON format as Web, and tap **Save quotes** to apply the draft.
 
 ### Develop and test
 
@@ -117,7 +119,9 @@ On macOS with Xcode installed, run from `apps/ios/` after fetching dependencies:
 flutter build ios --release --no-codesign --no-pub
 ```
 
-GitHub Actions also packages the unsigned build as an IPA. Installing on a physical iPhone or distributing through TestFlight requires Apple signing and a unique bundle ID. Replace the placeholder `com.example.tapedeck` for your own release.
+The version and base build number are defined by `version:` in `apps/ios/pubspec.yaml`. Settings shows the version and build number from the installed bundle. GitHub Actions adds the workflow run number to the base build number and publishes unsigned builds as `TapeDeck-ios-<version>+<build>-unsigned.ipa`.
+
+An unsigned IPA is not directly installable. For a signed build, configure your Apple signing team and a unique bundle ID in Xcode instead of `com.example.tapedeck`. Run `flutter build ipa --release --build-name <version> --build-number <build>` with the same version metadata and choose a build number higher than any already uploaded for that version. Do not commit credentials or provisioning profiles.
 
 ## Contributing
 

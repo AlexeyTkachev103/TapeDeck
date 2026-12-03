@@ -30,19 +30,30 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
-      - name: Build unsigned app and package IPA
-        if: github.event_name != 'pull_request'
+      - name: Validate the Xcode build and package the unsigned IPA
+        id: ipa
         run: |
-          flutter build ios --release --no-codesign --no-pub
-          mkdir -p build/ios/ipa/Payload
-          cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/Runner.app
-          cd build/ios/ipa
-          zip -qry TapeDeck-ios-unsigned.ipa Payload
+          version=$(awk '$1 == "version:" { print $2; exit }' pubspec.yaml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
+          build_name=${version%+*}
+          build_number=$((${version#*+} + GITHUB_RUN_NUMBER))
+          flutter build ios --release --no-codesign --no-pub \
+            --build-name "$build_name" --build-number "$build_number"
+          plist=build/ios/iphoneos/Runner.app/Info.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")" = "$build_name"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist")" = "$build_number"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            name=TapeDeck-ios-${build_name}+${build_number}-unsigned
+            mkdir -p build/ios/ipa/Payload
+            cp -R build/ios/iphoneos/Runner.app build/ios/ipa/Payload/Runner.app
+            (cd build/ios/ipa && zip -qry "$name.ipa" Payload)
+            echo "name=$name" >> "$GITHUB_OUTPUT"
+          fi
       - name: Upload unsigned IPA
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: TapeDeck-ios-unsigned
-          path: apps/ios/build/ios/ipa/TapeDeck-ios-unsigned.ipa
+          name: ${{ steps.ipa.outputs.name }}
+          path: apps/ios/build/ios/ipa/${{ steps.ipa.outputs.name }}.ipa
           if-no-files-found: error
           retention-days: 14

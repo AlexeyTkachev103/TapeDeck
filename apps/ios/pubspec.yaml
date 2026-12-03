@@ -1,7 +1,7 @@
 name: tapedeck_ios
 description: "The TapeDeck audio player for iPhone."
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: ^3.12.2

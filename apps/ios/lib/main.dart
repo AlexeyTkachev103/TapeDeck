@@ -3,15 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'local_media.dart';
 import 'sample_tapes.dart';
+import 'settings.dart';
 import 'tapedeck_core.dart';
 
 void main() {
@@ -19,39 +18,66 @@ void main() {
   runApp(const TapeDeckApp());
 }
 
-class TapeDeckApp extends StatelessWidget {
+class TapeDeckApp extends StatefulWidget {
   const TapeDeckApp({super.key, this.home});
 
   final Widget? home;
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'TapeDeck',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: Colors.black,
-        colorScheme: const ColorScheme.dark(primary: Colors.white),
-        useMaterial3: true,
-      ),
-      home: home ?? const TapeDeckHomePage(),
-    );
+  State<TapeDeckApp> createState() => _TapeDeckAppState();
+}
+
+class _TapeDeckAppState extends State<TapeDeckApp> {
+  static const _themeKey = 'tapedeck_theme_v1';
+  var _theme = ThemeMode.dark;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.home == null) unawaited(_loadTheme());
   }
-}
 
-class ImportedAudioSource {
-  const ImportedAudioSource({
-    required this.sourcePath,
-    required this.displayPath,
-  });
+  Future<void> _loadTheme() async {
+    final prefs = await SharedPreferences.getInstance();
+    final theme = prefs.getString(_themeKey) == 'light'
+        ? ThemeMode.light
+        : ThemeMode.dark;
+    if (mounted) setState(() => _theme = theme);
+  }
 
-  final String sourcePath;
-  final String displayPath;
-}
+  Future<void> _changeTheme(ThemeMode theme) async {
+    if (widget.home == null) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_themeKey, theme.name);
+    }
+    if (mounted) setState(() => _theme = theme);
+  }
 
-abstract class TapeDeckImporter {
-  Future<List<ImportedAudioSource>> importFiles();
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'TapeDeck',
+    debugShowCheckedModeBanner: false,
+    themeMode: _theme,
+    theme: ThemeData(
+      scaffoldBackgroundColor: Colors.white,
+      colorScheme: const ColorScheme.light(
+        primary: Colors.black,
+        onPrimary: Colors.white,
+        surface: Colors.white,
+        onSurfaceVariant: Color(0xff565656),
+      ),
+    ),
+    darkTheme: ThemeData(
+      scaffoldBackgroundColor: Colors.black,
+      colorScheme: const ColorScheme.dark(
+        primary: Colors.white,
+        onPrimary: Colors.black,
+        surface: Colors.black,
+        onSurfaceVariant: Color(0xffa0a0a0),
+      ),
+    ),
+    home: widget.home ?? const TapeDeckHomePage(),
+  );
 }
 
 class TapeDeckPlayerState {
@@ -125,47 +151,6 @@ class JustAudioTapeDeckController implements TapeDeckAudioController {
       );
 }
 
-class PlatformTapeDeckImporter implements TapeDeckImporter {
-  const PlatformTapeDeckImporter();
-
-  @override
-  Future<List<ImportedAudioSource>> importFiles() async {
-    final result = await FilePicker.platform.pickFiles(
-      allowMultiple: true,
-      type: FileType.custom,
-      allowedExtensions: const [
-        'mp3',
-        'm4a',
-        'aac',
-        'wav',
-        'flac',
-        'ogg',
-        'opus',
-      ],
-    );
-    if (result == null || result.files.isEmpty) return const [];
-    return result.files
-        .map((picked) {
-          final sourcePath = picked.path;
-          if (sourcePath == null || sourcePath.isEmpty) return null;
-          final originalName = picked.name.trim().isEmpty
-              ? p.basename(sourcePath)
-              : picked.name;
-          return ImportedAudioSource(
-            sourcePath: sourcePath,
-            displayPath: originalName,
-          );
-        })
-        .whereType<ImportedAudioSource>()
-        .toList();
-  }
-}
-
-bool _isAudioPath(String filePath) => RegExp(
-  r'\.(mp3|m4a|aac|wav|flac|ogg|opus)$',
-  caseSensitive: false,
-).hasMatch(filePath);
-
 class TapeDeckHomePage extends StatefulWidget {
   const TapeDeckHomePage({
     super.key,
@@ -178,6 +163,8 @@ class TapeDeckHomePage extends StatefulWidget {
     this.loadPersistedData = true,
     this.persistState = true,
     this.requireExistingFiles = true,
+    this.media = const TapeMedia(),
+    this.quoteFiles = platformQuoteFiles,
   });
 
   const TapeDeckHomePage.test({
@@ -191,6 +178,8 @@ class TapeDeckHomePage extends StatefulWidget {
     TapeDeckImporter? importer,
     Future<List<Track>> Function()? sampleLoader,
     TapeDeckAudioController? audioController,
+    TapeMedia media = const TapeMedia(),
+    QuoteFiles quoteFiles = platformQuoteFiles,
   }) : this(
          key: key,
          importer: importer,
@@ -202,6 +191,8 @@ class TapeDeckHomePage extends StatefulWidget {
          loadPersistedData: false,
          persistState: false,
          requireExistingFiles: false,
+         media: media,
+         quoteFiles: quoteFiles,
        );
 
   final TapeDeckImporter? importer;
@@ -213,6 +204,8 @@ class TapeDeckHomePage extends StatefulWidget {
   final bool loadPersistedData;
   final bool persistState;
   final bool requireExistingFiles;
+  final TapeMedia media;
+  final QuoteFiles quoteFiles;
 
   @override
   State<TapeDeckHomePage> createState() => _TapeDeckHomePageState();
@@ -230,15 +223,14 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
   List<Quote> _quotes = const [];
   Track? _current;
   bool _ready = false;
-  bool _importing = false;
   bool _addingSamples = false;
+  bool _settingsOpen = false;
+  bool _completionPending = false;
   bool _completionCredited = false;
   bool _playerSheetVisible = false;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   Duration? _scrubPreview;
-  List<Track> _pendingImports = const [];
-  final Map<String, TextEditingController> _pendingImportMinutes = {};
 
   @override
   void initState() {
@@ -248,7 +240,7 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
     if (widget.loadPersistedData) {
       _loadAppData();
     } else {
-      _tracks = [...?widget.initialTracks]..sort(_trackCompare);
+      _tracks = [...?widget.initialTracks]..sort(compareTracks);
       _state =
           widget.initialState ??
           const TapeDeckState(totalSeconds: 0, recents: []);
@@ -271,9 +263,6 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
 
   @override
   void dispose() {
-    for (final controller in _pendingImportMinutes.values) {
-      controller.dispose();
-    }
     unawaited(_audio.dispose());
     super.dispose();
   }
@@ -312,20 +301,16 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
     }
 
     final savedTracks = prefs.getString(_tracksKey);
-    final tracks =
-        savedTracks == null
-              ? <Track>[]
-              : (jsonDecode(savedTracks) as List<dynamic>)
-                    .whereType<Map<String, dynamic>>()
-                    .map(Track.fromJson)
-                    .where(
-                      (track) =>
-                          track.slug.isNotEmpty &&
-                          track.filePath.isNotEmpty &&
-                          File(track.filePath).existsSync(),
-                    )
-                    .toList()
-          ..sort(_trackCompare);
+    final docs = savedTracks == null ? null : await widget.media.documents();
+    final tracks = [
+      if (savedTracks != null && docs != null)
+        for (final item
+            in (jsonDecode(savedTracks) as List)
+                .whereType<Map<String, dynamic>>())
+          if (TapeMedia.resolveStoredTrack(docs, Track.fromJson(item))
+              case final track?)
+            if (track.slug.isNotEmpty) track,
+    ]..sort(compareTracks);
 
     if (!mounted) return;
     setState(() {
@@ -360,42 +345,85 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
     );
   }
 
-  Future<void> _mergeImportedTracks(List<Track> imported) async {
-    if (imported.isEmpty) return;
-    final byPath = {for (final track in _tracks) track.filePath: track};
-    final knownKeys = _tracks.map(_trackDuplicateKey).toSet();
-    var added = 0;
-    var skipped = 0;
-    for (final track in imported) {
-      final key = _trackDuplicateKey(track);
-      if (knownKeys.contains(key)) {
-        skipped += 1;
-        continue;
-      }
-      knownKeys.add(key);
-      byPath[track.filePath] = track;
-      added += 1;
-    }
-    if (added > 0) {
-      final updated = byPath.values.toList()..sort(_trackCompare);
-      setState(() => _tracks = updated);
-      await _saveTracks();
-    }
-    if (mounted) {
-      final message = switch ((added, skipped)) {
-        (0, > 0) => 'Skipped $skipped duplicate audio file(s).',
-        (> 0, > 0) =>
-          'Imported $added audio file(s), skipped $skipped duplicate(s).',
-        _ => 'Imported $added audio file(s).',
-      };
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
-    }
+  Future<void> _addTracks(List<Track> imported) async {
+    if (!mounted || imported.isEmpty) return;
+    final existing = _tracks.map((track) => track.slug).toSet();
+    setState(
+      () => _tracks = [
+        ..._tracks,
+        for (final track in imported)
+          if (existing.add(track.slug)) track,
+      ]..sort(compareTracks),
+    );
+    await _saveTracks();
   }
 
-  Future<void> _importAudio() async {
-    await _runImport(_importer.importFiles);
+  Future<void> _removeTrack(Track track) async {
+    if (track.slug == _current?.slug) {
+      _completionCredited = true;
+      await _audio.stop();
+      if (!mounted) return;
+      setState(() => _current = null);
+    }
+    await widget.media.remove(track);
+    if (!mounted) return;
+    setState(() {
+      _tracks = _tracks.where((item) => item.slug != track.slug).toList();
+      _state = _state.copyWith(
+        recents: _state.recents.where((slug) => slug != track.slug).toList(),
+      );
+    });
+    await _saveTracks();
+    await _saveState();
+  }
+
+  Future<void> _openSettings() async {
+    _settingsOpen = true;
+    final app = context.findAncestorStateOfType<_TapeDeckAppState>();
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (context) => SettingsPage(
+            tracks: _tracks,
+            quotes: _quotes,
+            totalSeconds: _state.totalSeconds,
+            importer: _importer,
+            media: widget.media,
+            quoteFiles: widget.quoteFiles,
+            onThemeChanged: (theme) async => app?._changeTheme(theme),
+            onTotalChanged: (total) async {
+              setState(() => _state = _state.copyWith(totalSeconds: total));
+              await _saveState();
+            },
+            onQuotesChanged: (quotes) async {
+              setState(() => _quotes = quotes);
+              await _saveQuotes();
+            },
+            onTracksAdded: _addTracks,
+            onTrackEdited: (edited) async {
+              setState(() {
+                _tracks =
+                    _tracks
+                        .map(
+                          (track) => track.slug == edited.slug ? edited : track,
+                        )
+                        .toList()
+                      ..sort(compareTracks);
+                if (_current?.slug == edited.slug) _current = edited;
+              });
+              await _saveTracks();
+            },
+            onTrackRemoved: _removeTrack,
+          ),
+        ),
+      );
+    } finally {
+      _settingsOpen = false;
+    }
+    if (mounted && _completionPending) {
+      _completionPending = false;
+      _showCompletionDialog();
+    }
   }
 
   Future<void> _importSampleTapes() async {
@@ -403,9 +431,9 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
     try {
       final loader = widget.sampleLoader;
       final tracks = loader == null
-          ? await loadSampleTracks(await getApplicationDocumentsDirectory())
+          ? await loadSampleTracks(await widget.media.documents())
           : await loader();
-      if (mounted) await _mergeImportedTracks(tracks);
+      if (mounted) await _addTracks(tracks);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -417,324 +445,12 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
     }
   }
 
-  Future<void> _runImport(
-    Future<List<ImportedAudioSource>> Function() pickSources,
-  ) async {
-    setState(() => _importing = true);
-    try {
-      final sources = await pickSources();
-      final imported = await _tracksFromImportedSources(sources);
-      if (sources.isNotEmpty && imported.isEmpty && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'No supported audio files found. Use MP3, M4A, AAC, WAV, FLAC, OGG, or OPUS.',
-            ),
-          ),
-        );
-      } else if (sources.isEmpty && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'No audio files selected. Select audio files, then tap Open.',
-            ),
-          ),
-        );
-      } else if (mounted) {
-        _preparePendingImports(imported);
-      }
-    } on PlatformException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Import failed: ${error.message ?? error.code}'),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _importing = false);
-    }
-  }
-
-  void _preparePendingImports(List<Track> imported) {
-    for (final controller in _pendingImportMinutes.values) {
-      controller.dispose();
-    }
-    _pendingImportMinutes.clear();
-    for (final track in imported) {
-      _pendingImportMinutes[track.slug] = TextEditingController(
-        text: track.durationSeconds > 0
-            ? (track.durationSeconds ~/ 60).toString()
-            : '',
-      );
-    }
-    setState(() => _pendingImports = imported);
-  }
-
-  Future<void> _savePendingImports() async {
-    final updated = <Track>[];
-    for (final track in _pendingImports) {
-      final controller = _pendingImportMinutes[track.slug];
-      final minutes = int.tryParse(controller?.text.trim() ?? '') ?? 0;
-      updated.add(track.copyWith(durationSeconds: max(0, minutes) * 60));
-    }
-    for (final controller in _pendingImportMinutes.values) {
-      controller.dispose();
-    }
-    _pendingImportMinutes.clear();
-    setState(() => _pendingImports = const []);
-    await _mergeImportedTracks(updated);
-  }
-
-  Future<void> _editMindfulnessTime() async {
-    final controller = TextEditingController(
-      text: (_state.totalSeconds ~/ 60).toString(),
-    );
-    final minutes = await showDialog<int>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: Colors.black,
-        title: const Text('Edit mindfulness time'),
-        content: TextFormField(
-          controller: controller,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(labelText: 'Total minutes'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: Colors.black,
-            ),
-            onPressed: () => Navigator.of(
-              context,
-            ).pop(max(0, int.tryParse(controller.text.trim()) ?? 0)),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (minutes == null) return;
-    setState(() => _state = _state.copyWith(totalSeconds: minutes * 60));
-    await _saveState();
-  }
-
   void _dismissCompletionFlow() {
     Navigator.of(
       context,
       rootNavigator: true,
     ).popUntil((route) => route.isFirst);
   }
-
-  Future<void> _editQuotes() async {
-    final textControllers = _quotes
-        .map((quote) => TextEditingController(text: quote.text))
-        .toList();
-    final authorControllers = _quotes
-        .map((quote) => TextEditingController(text: quote.author))
-        .toList();
-    if (textControllers.isEmpty) {
-      textControllers.add(TextEditingController());
-      authorControllers.add(TextEditingController(text: 'TapeDeck'));
-    }
-
-    try {
-      final saved = await showDialog<bool>(
-        context: context,
-        builder: (context) => StatefulBuilder(
-          builder: (context, setDialogState) => Dialog.fullscreen(
-            backgroundColor: Colors.black,
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'End session quotes',
-                            style: TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Close quotes editor',
-                          onPressed: () => Navigator.of(context).pop(false),
-                          icon: const Icon(Icons.close),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Add or edit quotes shown after a completed session.',
-                      style: TextStyle(color: Colors.white54),
-                    ),
-                    const SizedBox(height: 16),
-                    Expanded(
-                      child: ListView.separated(
-                        itemCount: textControllers.length,
-                        separatorBuilder: (_, index) =>
-                            const Divider(color: Color(0xFF242424), height: 28),
-                        itemBuilder: (context, index) => Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                Text(
-                                  'Quote ${index + 1}',
-                                  style: const TextStyle(color: Colors.white54),
-                                ),
-                                const Spacer(),
-                                IconButton(
-                                  tooltip: 'Delete quote',
-                                  onPressed: textControllers.length == 1
-                                      ? null
-                                      : () {
-                                          final text = textControllers.removeAt(
-                                            index,
-                                          );
-                                          final author = authorControllers
-                                              .removeAt(index);
-                                          text.dispose();
-                                          author.dispose();
-                                          setDialogState(() {});
-                                        },
-                                  icon: const Icon(Icons.delete_outline),
-                                ),
-                              ],
-                            ),
-                            TextFormField(
-                              controller: textControllers[index],
-                              maxLines: 3,
-                              decoration: const InputDecoration(
-                                labelText: 'Quote text',
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            TextFormField(
-                              controller: authorControllers[index],
-                              decoration: const InputDecoration(
-                                labelText: 'Author',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        textControllers.add(TextEditingController());
-                        authorControllers.add(
-                          TextEditingController(text: 'TapeDeck'),
-                        );
-                        setDialogState(() {});
-                      },
-                      icon: const Icon(Icons.add),
-                      label: const Text('Add quote'),
-                    ),
-                    const SizedBox(height: 10),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: Colors.black,
-                      ),
-                      onPressed: () => Navigator.of(context).pop(true),
-                      child: const Text('Save quotes'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      if (saved != true) return;
-      final updated = <Quote>[];
-      for (var i = 0; i < textControllers.length; i += 1) {
-        final text = textControllers[i].text.trim();
-        if (text.isEmpty) continue;
-        final author = authorControllers[i].text.trim();
-        updated.add(
-          Quote(text: text, author: author.isEmpty ? 'TapeDeck' : author),
-        );
-      }
-      if (updated.isEmpty) return;
-      setState(() => _quotes = updated);
-      await _saveQuotes();
-    } finally {
-      for (final controller in textControllers) {
-        controller.dispose();
-      }
-      for (final controller in authorControllers) {
-        controller.dispose();
-      }
-    }
-  }
-
-  Future<List<Track>> _tracksFromImportedSources(
-    List<ImportedAudioSource> sources,
-  ) async {
-    if (sources.isEmpty) return const [];
-
-    Directory? mediaDir;
-    final imported = <Track>[];
-    for (final source in sources) {
-      final relative = source.displayPath;
-      if (!_isAudioPath(source.sourcePath) && !_isAudioPath(relative)) continue;
-      final safeRelative = p.joinAll(
-        relative
-            .split(RegExp(r'[/\\]+'))
-            .where((part) => part.isNotEmpty)
-            .map(_safeFileName),
-      );
-      var trackPath = source.sourcePath;
-      if (File(source.sourcePath).existsSync()) {
-        if (mediaDir == null) {
-          final docs = await getApplicationDocumentsDirectory();
-          mediaDir = Directory(p.join(docs.path, 'TapeDeckMedia'));
-          if (!mediaDir.existsSync()) mediaDir.createSync(recursive: true);
-        }
-        trackPath = await _uniqueTargetPath(
-          p.dirname(p.join(mediaDir.path, safeRelative)),
-          p.basename(safeRelative),
-        );
-        final targetDir = Directory(p.dirname(trackPath));
-        if (!targetDir.existsSync()) targetDir.createSync(recursive: true);
-        await File(source.sourcePath).copy(trackPath);
-      }
-      imported.add(
-        Track.fromImportedPath(trackPath, displayPath: source.displayPath),
-      );
-    }
-    return imported;
-  }
-
-  Future<String> _uniqueTargetPath(String dir, String fileName) async {
-    final ext = p.extension(fileName);
-    final stem = p.basenameWithoutExtension(fileName);
-    var candidate = p.join(dir, fileName);
-    var index = 2;
-    while (File(candidate).existsSync()) {
-      candidate = p.join(dir, '$stem $index$ext');
-      index += 1;
-    }
-    return candidate;
-  }
-
-  String _safeFileName(String fileName) =>
-      fileName.replaceAll(RegExp(r'[^A-Za-z0-9а-яА-ЯёЁ._() \-]+'), '_');
 
   Future<void> _openTrack(Track track) async {
     if (widget.requireExistingFiles && !File(track.filePath).existsSync()) {
@@ -785,9 +501,12 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
     setState(() => _state = _state.credit(seconds));
     await _saveState();
     if (!mounted) return;
-    final navigator = Navigator.of(context, rootNavigator: true);
-    if (navigator.canPop()) {
-      navigator.pop();
+    if (_settingsOpen) {
+      _completionPending = true;
+      return;
+    }
+    if (_playerSheetVisible) {
+      Navigator.of(context, rootNavigator: true).pop();
       await Future<void>.delayed(const Duration(milliseconds: 120));
     }
     if (mounted) _showCompletionDialog();
@@ -800,8 +519,9 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
       context: context,
       builder: (context) {
         final track = _current;
+        final colors = Theme.of(context).colorScheme;
         return Dialog.fullscreen(
-          backgroundColor: Colors.black,
+          backgroundColor: colors.surface,
           child: SafeArea(
             child: Stack(
               children: [
@@ -811,7 +531,7 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
                     padding: const EdgeInsets.only(top: 18, right: 18),
                     child: IconButton(
                       onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.close, color: Colors.white54),
+                      icon: Icon(Icons.close, color: colors.onSurfaceVariant),
                     ),
                   ),
                 ),
@@ -830,8 +550,8 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
                                 .where((v) => v.isNotEmpty)
                                 .join(' · ')
                                 .toUpperCase(),
-                            style: const TextStyle(
-                              color: Colors.white54,
+                            style: TextStyle(
+                              color: colors.onSurfaceVariant,
                               fontSize: 12,
                               letterSpacing: 2.0,
                             ),
@@ -879,7 +599,7 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
                                         width: 48,
                                         child: Text(
                                           formatClock(displayPosition),
-                                          style: _monoSmall,
+                                          style: _monoSmall(context),
                                         ),
                                       ),
                                       Expanded(
@@ -887,10 +607,8 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
                                           value: posMs,
                                           min: 0,
                                           max: maxMs,
-                                          activeColor: Colors.white,
-                                          inactiveColor: const Color(
-                                            0xFF333333,
-                                          ),
+                                          activeColor: colors.primary,
+                                          inactiveColor: colors.outlineVariant,
                                           onChanged: (value) {
                                             setState(
                                               () => _scrubPreview = Duration(
@@ -915,7 +633,7 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
                                         child: Text(
                                           formatClock(displayDuration),
                                           textAlign: TextAlign.right,
-                                          style: _monoSmall,
+                                          style: _monoSmall(context),
                                         ),
                                       ),
                                     ],
@@ -963,32 +681,38 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
     showDialog<void>(
       context: context,
       builder: (context) => Dialog.fullscreen(
-        backgroundColor: Colors.black,
+        backgroundColor: Theme.of(context).colorScheme.surface,
         child: SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(28),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Text(
+                Text(
                   'SESSION COMPLETE',
                   style: TextStyle(
-                    color: Colors.white54,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                     fontSize: 12,
                     letterSpacing: 2.5,
                   ),
                 ),
-                const SizedBox(height: 28),
-                Text(
-                  quote?.text ?? 'Each breath is a small return to yourself.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 25, height: 1.42),
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  quote?.author ?? 'TapeDeck',
-                  style: const TextStyle(color: Colors.white54),
-                ),
+                if (quote != null) ...[
+                  const SizedBox(height: 28),
+                  Text(
+                    quote.text,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 25, height: 1.42),
+                  ),
+                  if (quote.author.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    Text(
+                      quote.author,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
                 const SizedBox(height: 44),
                 Text(
                   formatTotal(_state.totalSeconds),
@@ -997,10 +721,6 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
                 ),
                 const SizedBox(height: 38),
                 FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: Colors.black,
-                  ),
                   onPressed: _dismissCompletionFlow,
                   child: const Text('Done'),
                 ),
@@ -1037,73 +757,34 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
       ),
       body: SafeArea(
         child: !_ready
-            ? const Center(
-                child: CircularProgressIndicator(color: Colors.white),
-              )
+            ? const Center(child: CircularProgressIndicator())
             : ListView(
                 padding: const EdgeInsets.fromLTRB(20, 42, 20, 120),
                 children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        tooltip: 'Edit mindfulness time',
-                        onPressed: _editMindfulnessTime,
-                        icon: const Icon(Icons.edit),
-                      ),
-                      Expanded(
-                        child: Text(
-                          formatTotal(_state.totalSeconds),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 26,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Edit end session quotes',
-                        onPressed: _editQuotes,
-                        icon: const Icon(Icons.format_quote),
-                      ),
-                    ],
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: TextButton(
+                      onPressed: _addingSamples ? null : _openSettings,
+                      child: const Text('Settings'),
+                    ),
+                  ),
+                  Text(
+                    formatTotal(_state.totalSeconds),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 26,
+                    ),
                   ),
                   const SizedBox(height: 22),
-                  OutlinedButton.icon(
-                    onPressed: _importing || _addingSamples
-                        ? null
-                        : _importAudio,
-                    icon: _importing
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white54,
-                            ),
-                          )
-                        : const Icon(Icons.upload_file),
-                    label: Text(_importing ? 'Importing…' : 'Import files'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Color(0xFF333333)),
-                    ),
-                  ),
                   TextButton(
-                    onPressed: _importing || _addingSamples
-                        ? null
-                        : _importSampleTapes,
+                    onPressed: _addingSamples ? null : _importSampleTapes,
                     child: Text(
-                      _addingSamples ? 'Adding sample tapes…' : 'Try sample tapes',
+                      _addingSamples
+                          ? 'Adding sample tapes…'
+                          : 'Try sample tapes',
                     ),
                   ),
-                  if (_pendingImports.isNotEmpty) ...[
-                    const SizedBox(height: 18),
-                    _ImportReviewCard(
-                      tracks: _pendingImports,
-                      controllers: _pendingImportMinutes,
-                      onSave: _savePendingImports,
-                    ),
-                  ],
                   const SizedBox(height: 28),
                   if (recentTracks.isNotEmpty) ...[
                     const _SectionHeader(label: 'Recently played'),
@@ -1140,8 +821,10 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
                               ),
                               child: Text(
                                 teacher,
-                                style: const TextStyle(
-                                  color: Colors.white54,
+                                style: TextStyle(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
                                   fontSize: 12,
                                   letterSpacing: 0.8,
                                 ),
@@ -1181,6 +864,7 @@ class _NowPlayingBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final activeTrack = track;
+    final colors = Theme.of(context).colorScheme;
     if (activeTrack == null || hidden) return const SizedBox.shrink();
     return StreamBuilder<TapeDeckPlayerState>(
       stream: playerStateStream,
@@ -1203,13 +887,13 @@ class _NowPlayingBar extends StatelessWidget {
                   vertical: 11,
                 ),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF121212),
-                  border: Border.all(color: const Color(0xFF2A2A2A)),
+                  color: colors.surfaceContainer,
+                  border: Border.all(color: colors.outlineVariant),
                   borderRadius: BorderRadius.circular(18),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.pause, size: 18, color: Colors.white70),
+                    Icon(Icons.pause, size: 18, color: colors.onSurfaceVariant),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -1220,9 +904,12 @@ class _NowPlayingBar extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 10),
-                    const Text(
+                    Text(
                       'Open player',
-                      style: TextStyle(color: Colors.white54, fontSize: 12),
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
                     ),
                   ],
                 ),
@@ -1246,8 +933,9 @@ class _CenteredPlayerButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Material(
-      color: Colors.white,
+      color: colors.primary,
       shape: const CircleBorder(),
       child: InkWell(
         customBorder: const CircleBorder(),
@@ -1257,7 +945,7 @@ class _CenteredPlayerButton extends StatelessWidget {
           child: Center(
             child: Icon(
               isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              color: Colors.black,
+              color: colors.onPrimary,
               size: 38,
             ),
           ),
@@ -1267,107 +955,25 @@ class _CenteredPlayerButton extends StatelessWidget {
   }
 }
 
-String _trackDuplicateKey(Track track) => [
-  track.category.trim().toLowerCase(),
-  track.teacher.trim().toLowerCase(),
-  track.title.trim().toLowerCase(),
-  track.durationSeconds.toString(),
-].join('|');
-
-int _trackCompare(Track a, Track b) {
-  final cat = naturalCompare(a.category, b.category);
-  if (cat != 0) return cat;
-  final teacher = naturalCompare(a.teacher, b.teacher);
-  if (teacher != 0) return teacher;
-  return naturalCompare(a.title, b.title);
-}
-
-const _monoSmall = TextStyle(
+TextStyle _monoSmall(BuildContext context) => TextStyle(
   fontFamily: 'monospace',
-  color: Colors.white54,
+  color: Theme.of(context).colorScheme.onSurfaceVariant,
   fontSize: 13,
 );
-
-class _ImportReviewCard extends StatelessWidget {
-  const _ImportReviewCard({
-    required this.tracks,
-    required this.controllers,
-    required this.onSave,
-  });
-
-  final List<Track> tracks;
-  final Map<String, TextEditingController> controllers;
-  final VoidCallback onSave;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        border: Border.all(color: const Color(0xFF333333)),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'Review imported files',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Edit time in minutes, then tap Save.',
-            style: TextStyle(color: Colors.white54),
-          ),
-          const SizedBox(height: 14),
-          for (final track in tracks) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    track.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                SizedBox(
-                  width: 86,
-                  child: TextFormField(
-                    controller: controllers[track.slug],
-                    keyboardType: TextInputType.number,
-                    textAlign: TextAlign.center,
-                    decoration: const InputDecoration(labelText: 'Minutes'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-          ],
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: Colors.black,
-            ),
-            onPressed: onSave,
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 class _EmptyLibrary extends StatelessWidget {
   const _EmptyLibrary();
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.only(top: 8),
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
       child: Text(
-        'No tapes imported yet. Tap “Import files”, select audio files, review time, then tap Save.',
-        style: TextStyle(color: Colors.white54, height: 1.35),
+        'No tapes found. Go to Settings → Your media to add audio.',
+        style: TextStyle(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          height: 1.35,
+        ),
       ),
     );
   }
@@ -1381,28 +987,31 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.only(top: 20, bottom: 8),
       padding: const EdgeInsets.only(bottom: 10),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Color(0xFF1D1D1D))),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: colors.outlineVariant)),
       ),
       child: Row(
         children: [
-          Text(
-            label.toUpperCase(),
-            style: const TextStyle(
-              color: Colors.white54,
-              fontSize: 12,
-              letterSpacing: 2.2,
-              fontWeight: FontWeight.w700,
+          Expanded(
+            child: Text(
+              label.toUpperCase(),
+              style: TextStyle(
+                color: colors.onSurfaceVariant,
+                fontSize: 12,
+                letterSpacing: 2.2,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
           if (trailing != null) ...[
             const SizedBox(width: 8),
             Text(
               trailing!,
-              style: const TextStyle(color: Colors.white54, fontSize: 12),
+              style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
             ),
           ],
         ],
@@ -1438,13 +1047,15 @@ class _TrackTile extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
-            Text(duration, style: _monoSmall),
+            Text(duration, style: _monoSmall(context)),
             const SizedBox(width: 14),
             Container(
               width: 28,
               height: 28,
               decoration: BoxDecoration(
-                border: Border.all(color: const Color(0xFF333333)),
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.outlineVariant,
+                ),
                 shape: BoxShape.circle,
               ),
               child: const Icon(Icons.play_arrow, size: 16),

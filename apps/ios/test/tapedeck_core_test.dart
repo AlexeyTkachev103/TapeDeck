@@ -2,40 +2,47 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tapedeck_ios/tapedeck_core.dart';
 
 void main() {
-  test('single file import uses original file name instead of iOS temp path', () {
+  test(
+    'single file import uses original file name instead of iOS temp path',
+    () {
+      final track = Track.fromImportedPath(
+        '/app/Documents/TapeDeckMedia/Guided Sample 15 min.mp3',
+        displayPath: 'Guided Sample 15 min.mp3',
+      );
+
+      expect(track.category, '');
+      expect(track.teacher, '');
+      expect(track.title, 'Guided Sample 15 min');
+      expect(track.durationSeconds, 900);
+      expect(track.category, isNot(contains('TMP')));
+    },
+  );
+
+  test(
+    'folder imports preserve title and storage identity, not a folder theme',
+    () {
+      const relative = 'Focus/Andy/Semi-Guided Andy 120 min.wav';
+      final track = Track.fromImportedPath(
+        '/app/Documents/TapeDeckMedia/$relative',
+        displayPath: relative,
+        category: 'Evening',
+      );
+
+      expect(track.category, 'Evening');
+      expect(track.teacher, 'Andy');
+      expect(track.title, 'Semi-Guided Andy 120 min');
+      expect(track.slug, 'media/$relative');
+      expect(track.durationSeconds, 7200);
+      expect(track.copyWith(title: 'New title', category: '').slug, track.slug);
+    },
+  );
+
+  test('blank import theme groups files under Other', () {
     final track = Track.fromImportedPath(
-      '/app/Documents/TapeDeckMedia/Guided Sample 15 min.mp3',
-      displayPath: 'Guided Sample 15 min.mp3',
+      '/app/Documents/TapeDeckMedia/Breath 5 min.mp3',
     );
 
-    expect(track.category, 'Imported');
-    expect(track.teacher, '');
-    expect(track.title, 'Sample 15 min');
-    expect(track.durationSeconds, 900);
-    expect(track.category, isNot(contains('TMP')));
-  });
-
-  test('folder import preserves original TapeDeck media structure', () {
-    final track = Track.fromImportedPath(
-      '/app/Documents/TapeDeckMedia/Guided/Sample/Guided Sample 15 min.mp3',
-      displayPath: 'media/Guided/Sample/Guided Sample 15 min.mp3',
-    );
-
-    expect(track.category, 'Guided');
-    expect(track.teacher, 'Sample');
-    expect(track.title, 'Sample 15 min');
-    expect(track.slug, startsWith('guided-sample-guided-sample-15-min'));
-  });
-
-  test('folder import display path keeps media root canonical', () {
-    expect(folderImportDisplayPath('media', 'Guided/Sample/Guided Sample 15 min.mp3'), 'media/Guided/Sample/Guided Sample 15 min.mp3');
-    expect(folderImportDisplayPath('My Audio', 'Guided/Sample/Guided Sample 15 min.mp3'), 'My Audio/Guided/Sample/Guided Sample 15 min.mp3');
-  });
-
-  test('plain imported files fall back to Imported category', () {
-    final track = Track.fromImportedPath('/app/Documents/TapeDeckMedia/Breath 5 min.mp3');
-
-    expect(track.category, 'Imported');
+    expect(track.category, '');
     expect(track.teacher, '');
     expect(track.title, 'Breath 5 min');
     expect(track.durationSeconds, 300);
@@ -51,10 +58,10 @@ void main() {
   });
 
   test('state credit clamps negative totals and recents stay unique', () {
-    final state = const TapeDeckState(totalSeconds: 100, recents: ['a', 'b', 'c'])
-        .credit(-500)
-        .markPlayed('b')
-        .markPlayed('d');
+    final state = const TapeDeckState(
+      totalSeconds: 100,
+      recents: ['a', 'b', 'c'],
+    ).credit(-500).markPlayed('b').markPlayed('d');
 
     expect(state.totalSeconds, 0);
     expect(state.recents, ['d', 'b', 'a']);
