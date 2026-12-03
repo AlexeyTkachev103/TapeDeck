@@ -462,53 +462,51 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _importAudio() => _perform(() async {
-    try {
-      final selection = await widget.importer.importFiles();
-      if (!mounted || selection == null) return null;
-      final files = selection
-          .where((source) => isAudioPath(source.displayPath))
-          .toList();
-      final unsupported = selection.length - files.length;
-      final category = files.isEmpty
-          ? ''
-          : await _chooseImportCategory(files.length);
-      if (!mounted || category == null) return null;
+    final selection = await widget.importer.importFiles();
+    if (!mounted || selection == null) return null;
+    final files = selection
+        .where((source) => isAudioPath(source.displayPath))
+        .toList();
+    if (files.isEmpty) {
       setState(() => _report = null);
-      final added = <Track>[];
-      final failures = <String>[];
-      var conflicts = 0;
-      for (final (index, file) in files.indexed) {
-        if (!mounted) break;
-        setState(() => _progress = (current: index + 1, total: files.length));
-        try {
-          final imported = await widget.media.copy(file, category);
-          if (imported == null) {
-            conflicts++;
-          } else {
-            added.add(imported);
-          }
-        } catch (error) {
-          failures.add(
-            '${file.displayPath}: ${_errorText(error, 'Could not copy this file.')}',
-          );
-        }
-      }
-      if (added.isNotEmpty) await widget.onTracksAdded(added);
-      if (mounted) {
-        setState(() {
-          _tracks = [..._tracks, ...added]..sort(compareTracks);
-          _report = (
-            added: added.length,
-            unsupported: unsupported,
-            conflicts: conflicts,
-            failures: failures,
-          );
-        });
-      }
-      return null;
-    } finally {
-      await widget.importer.release();
+      return 'No supported audio files found. Try MP3, M4A, or WAV.';
     }
+    final unsupported = selection.length - files.length;
+    final category = await _chooseImportCategory(files.length);
+    if (!mounted || category == null) return null;
+    setState(() => _report = null);
+    final added = <Track>[];
+    final failures = <String>[];
+    var conflicts = 0;
+    for (final (index, file) in files.indexed) {
+      if (!mounted) break;
+      setState(() => _progress = (current: index + 1, total: files.length));
+      try {
+        final imported = await widget.media.copy(file, category);
+        if (imported == null) {
+          conflicts++;
+        } else {
+          added.add(imported);
+        }
+      } catch (error) {
+        failures.add(
+          '${file.displayPath}: ${_errorText(error, 'Could not copy this file.')}',
+        );
+      }
+    }
+    if (added.isNotEmpty) await widget.onTracksAdded(added);
+    if (mounted) {
+      setState(() {
+        _tracks = [..._tracks, ...added]..sort(compareTracks);
+        _report = (
+          added: added.length,
+          unsupported: unsupported,
+          conflicts: conflicts,
+          failures: failures,
+        );
+      });
+    }
+    return null;
   }, 'Could not import audio. Try again.');
 
   Future<void> _removeTrack(Track track) => _perform(() async {
@@ -547,9 +545,7 @@ class _SettingsPageState extends State<SettingsPage> {
         Semantics(
           liveRegion: true,
           child: Text(
-            added + unsupported + conflicts + failures.length == 0
-                ? 'No audio files found.'
-                : '$added added · ${unsupported + conflicts} skipped · ${failures.length} failed',
+            '$added added · ${unsupported + conflicts} skipped · ${failures.length} failed',
           ),
         ),
         if (unsupported > 0 || conflicts > 0)

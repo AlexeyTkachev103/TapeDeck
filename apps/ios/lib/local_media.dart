@@ -15,22 +15,26 @@ const _files = MethodChannel('tapedeck/ios_files');
 const _mediaFolder = 'TapeDeckMedia';
 const _samplesFolder = 'TapeDeckSamples';
 
-bool isAudioPath(String path) => const {
-  '.mp3',
-  '.m4a',
-  '.m4b',
-  '.mp4',
-  '.aac',
-  '.wav',
-  '.wave',
-  '.aif',
-  '.aiff',
-  '.ogg',
-  '.oga',
-  '.flac',
-  '.opus',
-  '.weba',
-}.contains(p.posix.extension(path).toLowerCase());
+const _audioExtensions = [
+  'mp3',
+  'm4a',
+  'm4b',
+  'mp4',
+  'aac',
+  'wav',
+  'wave',
+  'aif',
+  'aiff',
+  'ogg',
+  'oga',
+  'flac',
+  'opus',
+  'weba',
+];
+
+bool isAudioPath(String path) => _audioExtensions.contains(
+  p.posix.extension(path).replaceFirst('.', '').toLowerCase(),
+);
 
 class ImportedAudioSource {
   const ImportedAudioSource({required this.displayPath, required this.copyTo});
@@ -41,31 +45,69 @@ class ImportedAudioSource {
 
 abstract class TapeDeckImporter {
   Future<List<ImportedAudioSource>?> importFiles();
-  Future<void> release();
 }
 
 class PlatformTapeDeckImporter implements TapeDeckImporter {
-  const PlatformTapeDeckImporter();
+  const PlatformTapeDeckImporter({this.picker});
+
+  final FilePicker? picker;
 
   @override
   Future<List<ImportedAudioSource>?> importFiles() async {
-    final selection = await _files.invokeListMethod<String>('pickAudio');
+    // FilePicker imports provider files into the sandbox before handing them
+    // back to Dart. The paths remain readable while the theme form is open.
+    final selection = await (picker ?? FilePicker.platform).pickFiles(
+      allowMultiple: true,
+      type: FileType.custom,
+      allowedExtensions: _audioExtensions,
+    );
     if (selection == null) return null;
+    if (selection.files.isEmpty) {
+      throw const FormatException(
+        'Files could not read the selection. Try again.',
+      );
+    }
+    final pathCounts = <String, int>{};
+    for (final picked in selection.files) {
+      if (picked.path case final String path) {
+        pathCounts.update(path, (count) => count + 1, ifAbsent: () => 1);
+      }
+    }
     return [
-      for (final (id, path) in selection.indexed)
+      for (final picked in selection.files)
         ImportedAudioSource(
-          displayPath: path,
-          copyTo: (destination) => _files.invokeMethod<void>('copyAudio', {
-            'id': id,
-            'destination': destination,
-            'maxBytes': _maxAudioBytes,
-          }),
+          displayPath: picked.name,
+          copyTo: (destination) async {
+            final path = picked.path;
+            if (path == null || path.isEmpty) {
+              throw const FormatException(
+                'Files could not read this selection.',
+              );
+            }
+            // Some providers cache same-named selections at the same path.
+            if (pathCounts[path]! > 1) {
+              throw const FormatException(
+                'Select files with the same name separately.',
+              );
+            }
+            final file = File(path);
+            if (!await file.exists()) {
+              throw const FormatException(
+                'The selected file is no longer available.',
+              );
+            }
+            final size = await file.length();
+            if (size == 0) {
+              throw const FormatException('The audio file is empty.');
+            }
+            if (size > _maxAudioBytes) {
+              throw const FormatException('The audio file exceeds 512 MiB.');
+            }
+            await file.copy(destination);
+          },
         ),
     ];
   }
-
-  @override
-  Future<void> release() => _files.invokeMethod<void>('releaseAudio');
 }
 
 class TapeMedia {

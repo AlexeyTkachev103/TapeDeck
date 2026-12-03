@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:tapedeck_ios/local_media.dart';
@@ -16,6 +17,91 @@ void main() {
     media = TapeMedia(documents: () async => docs);
   });
   tearDown(() => scratch.delete(recursive: true));
+
+  test(
+    'the Files picker accepts one or several audio files and copies the original names',
+    () async {
+      final picker = _FakeFilePicker();
+      final importer = PlatformTapeDeckImporter(picker: picker);
+      final first = File(p.join(scratch.path, 'provider-cache-1'))
+        ..writeAsStringSync('audio one');
+      final second = File(p.join(scratch.path, 'provider-cache-2'))
+        ..writeAsStringSync('audio two');
+      PlatformFile picked(String name, File file) =>
+          PlatformFile(name: name, path: file.path, size: file.lengthSync());
+
+      picker.selection = FilePickerResult([
+        picked('Semi-Guided Session.MP3', first),
+      ]);
+      final single = (await importer.importFiles())!.single;
+      final imported = await media.copy(single, 'Evening');
+      expect(imported?.title, 'Semi-Guided Session');
+      expect(imported?.category, 'Evening');
+      expect(await File(imported!.filePath).readAsString(), 'audio one');
+
+      picker.selection = FilePickerResult([
+        picked('Semi-Guided Session.MP3', first),
+        picked('Other.wav', second),
+      ]);
+      final batch = (await importer.importFiles())!;
+      expect(batch.map((file) => file.displayPath), [
+        'Semi-Guided Session.MP3',
+        'Other.wav',
+      ]);
+      expect(await media.copy(batch.first, ''), isNull);
+      final other = await media.copy(batch.last, '');
+      expect(await File(other!.filePath).readAsString(), 'audio two');
+      expect(await first.readAsString(), 'audio one');
+      expect(await second.readAsString(), 'audio two');
+    },
+  );
+
+  test('unreadable picker results and cache collisions are reported', () async {
+    final picker = _FakeFilePicker();
+    final importer = PlatformTapeDeckImporter(picker: picker);
+    expect(await importer.importFiles(), isNull); // Cancelled.
+    picker.selection = FilePickerResult([]);
+    await expectLater(importer.importFiles(), throwsFormatException);
+    picker.selection = FilePickerResult([
+      PlatformFile(name: 'Unavailable.wav', size: 0),
+      PlatformFile(
+        name: 'Missing.wav',
+        size: 10,
+        path: p.join(scratch.path, 'gone'),
+      ),
+      PlatformFile(
+        name: 'Dub.wav',
+        size: 10,
+        path: p.join(scratch.path, 'same'),
+      ),
+      PlatformFile(
+        name: 'Dub.wav',
+        size: 10,
+        path: p.join(scratch.path, 'same'),
+      ),
+    ]);
+    final files = (await importer.importFiles())!;
+    for (final (index, file) in files.indexed) {
+      await expectLater(
+        media.copy(file, ''),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            contains(switch (index) {
+              0 => 'could not read',
+              1 => 'no longer available',
+              _ => 'same name',
+            }),
+          ),
+        ),
+      );
+    }
+    expect(
+      await Directory(p.join(docs.path, 'TapeDeckMedia')).list().isEmpty,
+      isTrue,
+    );
+  });
 
   test(
     'folder copies preserve structure and names, never overwrite or delete originals',
@@ -141,4 +227,30 @@ void main() {
     expect(() => decodeQuoteJson('[{"text":""}]'), throwsFormatException);
     expect(() => decodeQuoteJson('{}'), throwsFormatException);
   });
+}
+
+class _FakeFilePicker extends FilePicker {
+  FilePickerResult? selection;
+
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    void Function(FilePickerStatus)? onFileLoading,
+    bool allowCompression = false,
+    int compressionQuality = 0,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+  }) async {
+    expect(type, FileType.custom);
+    expect(allowedExtensions, containsAll(['mp3', 'm4a', 'wav']));
+    expect(allowMultiple, isTrue);
+    expect(withData, isFalse);
+    return selection;
+  }
 }
