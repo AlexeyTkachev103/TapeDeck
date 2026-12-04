@@ -382,6 +382,58 @@ void main() {
     },
   );
 
+  testWidgets('player covers the screen and keeps controls within safe areas', (
+    tester,
+  ) async {
+    const portrait = Size(375, 750);
+    tester.view.physicalSize = portrait;
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+
+    final player = FakeAudioController();
+    await tester.pumpWidget(
+      TapeDeckApp(
+        home: TapeDeckHomePage.test(
+          initialTracks: [sample],
+          audioController: player,
+        ),
+      ),
+    );
+    await tapText(tester, sample.title);
+
+    final page = find.byType(Scaffold);
+    final close = find.byTooltip('Close player');
+    expect(tester.getRect(page), Offset.zero & portrait);
+    expect(tester.getRect(close).top, greaterThanOrEqualTo(47));
+    expect(find.text('Settings'), findsNothing);
+    expect(find.text('Open player'), findsNothing);
+
+    await tapIcon(tester, 'Close player');
+    expect(find.text('Settings'), findsOneWidget);
+    expect(player.playing, isTrue);
+    await tapText(tester, 'Open player');
+
+    const landscape = Size(750, 375);
+    tester.view.physicalSize = landscape;
+    tester.view.padding = const FakeViewPadding(
+      left: 47,
+      right: 47,
+      bottom: 21,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getRect(page), Offset.zero & landscape);
+    expect(
+      tester.getRect(close).right,
+      lessThanOrEqualTo(landscape.width - 47),
+    );
+    expect(find.text('Open player'), findsNothing);
+    await tapIcon(tester, 'Close player');
+    expect(find.text('Open player'), findsOneWidget);
+  });
+
   testWidgets(
     'playback controls, seek, and now-playing bar work from the library',
     (tester) async {

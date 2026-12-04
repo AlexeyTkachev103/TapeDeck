@@ -227,7 +227,7 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
   bool _settingsOpen = false;
   bool _completionPending = false;
   bool _completionCredited = false;
-  bool _playerSheetVisible = false;
+  MaterialPageRoute<void>? _playerRoute;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   Duration? _scrubPreview;
@@ -474,7 +474,7 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
     await _saveState();
     if (mounted) {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      _showPlayerSheet();
+      _showPlayer();
     }
     await _audio.open(track.filePath);
   }
@@ -505,36 +505,27 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
       _completionPending = true;
       return;
     }
-    if (_playerSheetVisible) {
+    final playerRoute = _playerRoute;
+    if (playerRoute != null && playerRoute.isCurrent) {
       Navigator.of(context, rootNavigator: true).pop();
-      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await playerRoute.completed;
     }
     if (mounted) _showCompletionDialog();
   }
 
-  void _showPlayerSheet() {
-    if (_playerSheetVisible) return;
-    setState(() => _playerSheetVisible = true);
-    showDialog<void>(
-      context: context,
+  void _showPlayer() {
+    if (_playerRoute != null || _current == null) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = MaterialPageRoute<void>(
+      fullscreenDialog: true,
       builder: (context) {
         final track = _current;
         final colors = Theme.of(context).colorScheme;
-        return Dialog.fullscreen(
+        return Scaffold(
           backgroundColor: colors.surface,
-          child: SafeArea(
+          body: SafeArea(
             child: Stack(
               children: [
-                Align(
-                  alignment: Alignment.topRight,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 18, right: 18),
-                    child: IconButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: Icon(Icons.close, color: colors.onSurfaceVariant),
-                    ),
-                  ),
-                ),
                 Center(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(24, 72, 24, 72),
@@ -664,14 +655,29 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
                     ),
                   ),
                 ),
+                Align(
+                  alignment: Alignment.topRight,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 18, right: 18),
+                    child: IconButton(
+                      tooltip: 'Close player',
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: Icon(Icons.close, color: colors.onSurfaceVariant),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
         );
       },
-    ).whenComplete(() {
-      if (mounted) setState(() => _playerSheetVisible = false);
-    });
+    );
+    setState(() => _playerRoute = route);
+    unawaited(
+      navigator.push(route).whenComplete(() {
+        if (mounted) setState(() => _playerRoute = null);
+      }),
+    );
   }
 
   void _showCompletionDialog() {
@@ -752,8 +758,8 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
         track: _current,
         playerStateStream: _audio.playerStateStream,
         initialState: _audio.playerState,
-        hidden: _playerSheetVisible,
-        onTap: _showPlayerSheet,
+        hidden: _playerRoute != null,
+        onTap: _showPlayer,
       ),
       body: SafeArea(
         child: !_ready
