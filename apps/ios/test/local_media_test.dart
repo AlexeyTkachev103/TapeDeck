@@ -48,8 +48,11 @@ void main() {
         'Semi-Guided Session.MP3',
         'Other.wav',
       ]);
-      expect(await media.copy(batch.first, ''), isNull);
-      final other = await media.copy(batch.last, '');
+      expect(
+        await media.copy(batch.first, 'Evening', existing: [imported]),
+        isNull,
+      );
+      final other = await media.copy(batch.last, '', existing: [imported]);
       expect(await File(other!.filePath).readAsString(), 'audio two');
       expect(await first.readAsString(), 'audio one');
       expect(await second.readAsString(), 'audio two');
@@ -133,21 +136,113 @@ void main() {
         ),
       );
       await original.writeAsString('not the same');
-      expect(
-        await media.copy(
-          file('Focus/Alice/Semi-Guided Andy 120 min.mp3'),
-          'Change',
-        ),
-        isNull,
+      final changed = await media.copy(
+        file('Focus/Alice/Semi-Guided Andy 120 min.mp3'),
+        'Change',
+        existing: [alice!, bob!],
       );
-      expect(await File(alice!.filePath).readAsString(), 'audio');
+      expect(changed?.slug, isNot(alice.slug));
+      expect(await File(changed!.filePath).readAsString(), 'not the same');
+      expect(await File(alice.filePath).readAsString(), 'audio');
       await media.remove(alice);
       expect(await File(alice.filePath).exists(), isFalse);
-      expect(await File(bob!.filePath).exists(), isTrue);
+      expect(await File(bob.filePath).exists(), isTrue);
+      expect(await File(changed.filePath).exists(), isTrue);
       await media.remove(Track.fromImportedPath(original.path));
       expect(await original.readAsString(), 'not the same');
     },
   );
+
+  test(
+    'only identical audio in the same theme with the same name is skipped',
+    () async {
+      ImportedAudioSource file(String audio, {String name = 'Shared.wav'}) =>
+          ImportedAudioSource(
+            displayPath: name,
+            copyTo: (path) async {
+              await File(path).writeAsString(audio);
+            },
+          );
+      final first = (await media.copy(file('audio one'), 'Evening'))!;
+      final legacy = Track.fromJson(
+        first.toJson()..remove('originalImportPath'),
+      );
+      expect(
+        await media.copy(file('audio one'), 'Evening', existing: [legacy]),
+        isNull,
+      );
+
+      final differentAudio = (await media.copy(
+        file('audio two'),
+        'Evening',
+        existing: [legacy],
+      ))!;
+      final differentTheme = (await media.copy(
+        file('audio one'),
+        'Morning',
+        existing: [legacy, differentAudio],
+      ))!;
+      final differentName = await media.copy(
+        file('audio one', name: 'Another.wav'),
+        'Evening',
+        existing: [legacy, differentAudio, differentTheme],
+      );
+      expect(differentName, isNotNull);
+      expect({
+        first.slug,
+        differentAudio.slug,
+        differentTheme.slug,
+      }, hasLength(3));
+      expect({
+        first.filePath,
+        differentAudio.filePath,
+        differentTheme.filePath,
+      }, hasLength(3));
+      for (final tape in [first, differentAudio, differentTheme]) {
+        expect(tape.title, 'Shared');
+        expect(tape.importDisplayPath, 'Shared.wav');
+      }
+      final saved = Track.fromJson(differentAudio.toJson());
+      expect(saved.importDisplayPath, 'Shared.wav');
+      expect(saved.slug, differentAudio.slug);
+      expect(
+        await media.copy(
+          file('audio two'),
+          'Evening',
+          existing: [legacy, saved],
+        ),
+        isNull,
+      );
+      expect(await File(differentAudio.filePath).readAsString(), 'audio two');
+      await media.remove(saved);
+      expect(await File(differentAudio.filePath).exists(), isFalse);
+      expect(await File(first.filePath).readAsString(), 'audio one');
+      expect(await File(differentTheme.filePath).readAsString(), 'audio one');
+    },
+  );
+
+  test('an occupied storage path is never overwritten', () async {
+    final directory = await Directory(
+      p.join(docs.path, 'TapeDeckMedia'),
+    ).create();
+    final unlisted = await File(
+      p.join(directory.path, 'Shared.wav'),
+    ).writeAsString('keep me');
+    ImportedAudioSource file(String audio) => ImportedAudioSource(
+      displayPath: 'Shared.wav',
+      copyTo: (path) async {
+        await File(path).writeAsString(audio);
+      },
+    );
+    final tracks = await Future.wait([
+      media.copy(file('one'), 'Evening'),
+      media.copy(file('two'), 'Morning'),
+    ]);
+    expect(tracks.map((track) => track?.filePath).toSet(), hasLength(2));
+    expect(await File(tracks.first!.filePath).readAsString(), 'one');
+    expect(await File(tracks.last!.filePath).readAsString(), 'two');
+    expect(await unlisted.readAsString(), 'keep me');
+  });
 
   test(
     'invalid paths and partial copies never create a library tape',

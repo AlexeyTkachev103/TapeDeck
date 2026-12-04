@@ -63,6 +63,7 @@ class Track {
     required this.teacher,
     required this.filePath,
     required this.durationSeconds,
+    this.originalImportPath,
   });
 
   final String slug;
@@ -71,22 +72,31 @@ class Track {
   final String teacher;
   final String filePath;
   final int durationSeconds;
+  final String? originalImportPath;
+
+  String get importDisplayPath =>
+      originalImportPath ??
+      (slug.startsWith('media/')
+          ? slug.substring(6)
+          : filePath.split('/').last);
 
   factory Track.fromImportedPath(
     String filePath, {
     String? displayPath,
+    String? storagePath,
     String category = '',
   }) {
     final original = displayPath ?? filePath.split('/').last;
     final parts = original.split('/');
     final title = parts.last.replaceFirst(RegExp(r'\.[^.]+$'), '');
     return Track(
-      slug: 'media/$original',
+      slug: 'media/${storagePath ?? original}',
       title: title,
       category: category,
       teacher: parts.length > 2 ? parts[1] : '',
       filePath: filePath,
       durationSeconds: parseDurationSeconds(title),
+      originalImportPath: original,
     );
   }
 
@@ -96,6 +106,9 @@ class Track {
     category: (json['category'] ?? 'Imported').toString(),
     teacher: (json['teacher'] ?? '').toString(),
     filePath: (json['filePath'] ?? '').toString(),
+    originalImportPath: json['originalImportPath'] is String
+        ? json['originalImportPath'] as String
+        : null,
     durationSeconds: json['durationSeconds'] is num
         ? max(0, (json['durationSeconds'] as num).round())
         : 0,
@@ -108,6 +121,7 @@ class Track {
     'teacher': teacher,
     'filePath': filePath,
     'durationSeconds': durationSeconds,
+    if (originalImportPath != null) 'originalImportPath': originalImportPath,
   };
 
   bool get isExample => slug.startsWith('sample-');
@@ -124,6 +138,7 @@ class Track {
     teacher: teacher,
     filePath: filePath ?? this.filePath,
     durationSeconds: durationSeconds ?? this.durationSeconds,
+    originalImportPath: originalImportPath,
   );
 }
 

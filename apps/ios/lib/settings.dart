@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path/path.dart' as p;
 
 import 'local_media.dart';
 import 'tapedeck_core.dart';
@@ -54,7 +53,8 @@ class _SettingsPageState extends State<SettingsPage> {
   int _quotePage = 0;
   int get _lastPage => _quotes.isEmpty ? 0 : (_quotes.length - 1) ~/ _pageSize;
   ({int current, int total})? _progress;
-  ({int added, int unsupported, int conflicts, List<String> failures})? _report;
+  ({int added, int unsupported, int duplicates, List<String> failures})?
+  _report;
 
   Future<void> _perform(
     Future<String?> Function() task,
@@ -477,14 +477,18 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _report = null);
     final added = <Track>[];
     final failures = <String>[];
-    var conflicts = 0;
+    var duplicates = 0;
     for (final (index, file) in files.indexed) {
       if (!mounted) break;
       setState(() => _progress = (current: index + 1, total: files.length));
       try {
-        final imported = await widget.media.copy(file, category);
+        final imported = await widget.media.copy(
+          file,
+          category,
+          existing: [..._tracks, ...added],
+        );
         if (imported == null) {
-          conflicts++;
+          duplicates++;
         } else {
           added.add(imported);
         }
@@ -501,7 +505,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _report = (
           added: added.length,
           unsupported: unsupported,
-          conflicts: conflicts,
+          duplicates: duplicates,
           failures: failures,
         );
       });
@@ -538,19 +542,19 @@ class _SettingsPageState extends State<SettingsPage> {
       if (_report case (
         :final added,
         :final unsupported,
-        :final conflicts,
+        :final duplicates,
         :final failures,
       )) ...[
         const SizedBox(height: 8),
         Semantics(
           liveRegion: true,
           child: Text(
-            '$added added · ${unsupported + conflicts} skipped · ${failures.length} failed',
+            '$added added · ${unsupported + duplicates} skipped · ${failures.length} failed',
           ),
         ),
-        if (unsupported > 0 || conflicts > 0)
+        if (unsupported > 0 || duplicates > 0)
           Text(
-            'Skipped: ${[if (unsupported > 0) '$unsupported unsupported', if (conflicts > 0) '$conflicts already in use'].join(', ')}.',
+            'Skipped: ${[if (unsupported > 0) '$unsupported unsupported', if (duplicates > 0) '$duplicates identical in this theme'].join(', ')}.',
           ),
         if (failures.length == 1) Text(failures.single),
         if (failures.length > 1)
@@ -571,12 +575,7 @@ class _SettingsPageState extends State<SettingsPage> {
           title: Text(track.title),
           subtitle: Text(
             [
-              if (track.isExample)
-                'Bundled example'
-              else if (track.slug.startsWith('media/'))
-                track.slug.substring(6)
-              else
-                p.basename(track.filePath),
+              track.isExample ? 'Bundled example' : track.importDisplayPath,
               if (track.category.isNotEmpty) track.category,
             ].join('\n'),
           ),

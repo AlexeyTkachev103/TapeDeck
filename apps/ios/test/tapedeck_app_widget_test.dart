@@ -146,19 +146,20 @@ void main() {
       source('Semi-Guided Andy 120 min.wav'),
       source('Third.wav'),
       source('First.wav'),
+      source('Third.wav'),
       source('notes.txt'),
       source('error.wav'),
     ];
     await tapText(tester, 'Add audio files');
-    expect(find.text('Import 4 audio files'), findsOneWidget);
+    expect(find.text('Import 5 audio files'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Tape theme'),
       'Quiet time',
     );
     await tapText(tester, 'Start import');
-    expect(find.text('2 added · 2 skipped · 1 failed'), findsOneWidget);
+    expect(find.text('3 added · 2 skipped · 1 failed'), findsOneWidget);
     expect(
-      find.text('Skipped: 1 unsupported, 1 already in use.'),
+      find.text('Skipped: 1 unsupported, 1 identical in this theme.'),
       findsOneWidget,
     );
     expect(find.text('error.wav: The audio file is empty.'), findsOneWidget);
@@ -171,6 +172,72 @@ void main() {
     expect(find.text('OTHER'), findsOneWidget);
     expect(find.text('QUIET TIME'), findsOneWidget);
     expect(find.text('Semi-Guided Andy 120 min'), findsOneWidget);
+  });
+
+  testWidgets('same-name tapes play and delete independently', (tester) async {
+    final first = Track.fromImportedPath(
+      '/documents/Shared.wav',
+      category: 'Focus',
+    );
+    final importer = FakeImporter(files: [source('Shared.wav')]);
+    final media = FakeMedia();
+    final player = FakeAudioController();
+    await tester.pumpWidget(
+      TapeDeckApp(
+        home: TapeDeckHomePage.test(
+          initialTracks: [first],
+          initialState: TapeDeckState(totalSeconds: 0, recents: [first.slug]),
+          importer: importer,
+          media: media,
+          audioController: player,
+        ),
+      ),
+    );
+    await tapText(tester, 'Settings');
+    await tapText(tester, 'Add audio files');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Tape theme'),
+      'Evening',
+    );
+    await tapText(tester, 'Start import');
+    expect(find.text('1 added · 0 skipped · 0 failed'), findsOneWidget);
+    await back(tester);
+
+    final titles = find.text('Shared');
+    expect(titles, findsNWidgets(3)); // One recent, plus two library rows.
+    await tester.tap(titles.first);
+    await tester.pumpAndSettle();
+    expect(player.openedPath, first.filePath);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    final second = media.copied.values.single;
+    await tester.tap(
+      titles.at(1),
+    ); // Evening is the first theme in the library.
+    await tester.pumpAndSettle();
+    expect(player.openedPath, second.filePath);
+    expect(second.slug, isNot(first.slug));
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+
+    await tapText(tester, 'Settings');
+    final tile = find.ancestor(
+      of: find.text('Shared.wav\nEvening'),
+      matching: find.byType(ListTile),
+    );
+    final remove = find.descendant(
+      of: tile,
+      matching: find.byTooltip('Delete Shared'),
+    );
+    await tester.ensureVisible(remove);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(media.removed, [second.slug]);
+    expect(find.text('Shared.wav\nFocus'), findsOneWidget);
+    await back(tester);
+    expect(find.text('RECENTLY PLAYED'), findsOneWidget);
+    expect(find.text('EVENING'), findsNothing);
+    expect(titles, findsNWidgets(2));
   });
 
   testWidgets(
@@ -367,15 +434,22 @@ class FakeMedia extends TapeMedia {
   final removed = <String>[];
 
   @override
-  Future<Track?> copy(ImportedAudioSource source, String category) async {
+  Future<Track?> copy(
+    ImportedAudioSource source,
+    String category, {
+    Iterable<Track> existing = const [],
+  }) async {
     final path = source.displayPath;
     if (path.endsWith('error.wav')) {
       throw const FormatException('The audio file is empty.');
     }
-    if (copied.containsKey(path)) return null;
-    return copied[path] = Track.fromImportedPath(
-      '/documents/$path',
+    final sameName = existing.where((track) => track.importDisplayPath == path);
+    if (sameName.any((track) => track.category == category)) return null;
+    final storage = sameName.isEmpty ? path : '${sameName.length + 1}-$path';
+    return copied[storage] = Track.fromImportedPath(
+      '/documents/$storage',
       displayPath: path,
+      storagePath: storage,
       category: category,
     );
   }

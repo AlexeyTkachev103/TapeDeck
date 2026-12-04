@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -123,28 +125,29 @@ class TapeMedia {
       utf8.encode(part).length <= 240 &&
       !RegExp(r'[/\\:\x00-\x1f]').hasMatch(part);
 
-  /// Returns null for a duplicate. The selected originals are never modified.
-  Future<Track?> copy(ImportedAudioSource source, String category) async {
+  /// Skips identical files in the same theme without touching the originals.
+  Future<Track?> copy(
+    ImportedAudioSource source,
+    String category, {
+    Iterable<Track> existing = const [],
+  }) async {
     final parts = source.displayPath.split('/');
     if (!parts.every(_validPart) || !isAudioPath(parts.last)) {
       throw const FormatException('The file or folder name is invalid.');
     }
+    final fileName = parts.last;
+    final folders = parts.take(parts.length - 1).toList();
     final root = await documents();
     var parent = root.path;
-    for (final part in [_mediaFolder, ...parts.take(parts.length - 1)]) {
+    for (final part in [_mediaFolder, ...folders]) {
       parent = p.join(parent, part);
       final type = await FileSystemEntity.type(parent, followLinks: false);
       if (type == FileSystemEntityType.notFound) {
         await Directory(parent).create();
       } else if (type != FileSystemEntityType.directory) {
-        return null;
+        throw const FormatException('The destination folder is not available.');
       }
     }
-    final target = p.join(parent, parts.last);
-    Future<bool> exists() async =>
-        await FileSystemEntity.type(target, followLinks: false) !=
-        FileSystemEntityType.notFound;
-    if (await exists()) return null;
 
     final scratch = await Directory(parent).createTemp('.tapedeck-');
     try {
@@ -155,15 +158,72 @@ class TapeMedia {
       if (size > _maxAudioBytes) {
         throw const FormatException('The audio file exceeds 512 MiB.');
       }
-      if (await exists()) return null;
-      await temporary.rename(target);
-      return Track.fromImportedPath(
-        target,
-        displayPath: source.displayPath,
-        category: category,
-      );
+      for (final track in existing) {
+        if (!track.isExample &&
+            track.category == category &&
+            p.posix.basename(track.importDisplayPath) == fileName &&
+            await _sameAudio(temporary, size, File(track.filePath))) {
+          return null;
+        }
+      }
+
+      final reserved = existing.map((track) => track.slug).toSet();
+      final stem = p.basenameWithoutExtension(fileName);
+      final extension = p.extension(fileName);
+      for (var index = 1; ; index++) {
+        final name = index == 1 ? fileName : '$stem ($index)$extension';
+        final storagePath = [...folders, name].join('/');
+        if (reserved.contains('media/$storagePath')) continue;
+        final destination = File(p.join(parent, name));
+        final track = Track.fromImportedPath(
+          destination.path,
+          displayPath: source.displayPath,
+          storagePath: storagePath,
+          category: category,
+        );
+        // Reserve the path first so rename only replaces our own empty file.
+        try {
+          await destination.create(exclusive: true);
+        } on PathExistsException {
+          continue;
+        }
+        try {
+          await temporary.rename(destination.path);
+        } catch (_) {
+          await destination.delete();
+          rethrow;
+        }
+        return track;
+      }
     } finally {
       await scratch.delete(recursive: true);
+    }
+  }
+
+  static Future<bool> _sameAudio(File staged, int size, File previous) async {
+    RandomAccessFile? first;
+    RandomAccessFile? second;
+    try {
+      if (await previous.length() != size) return false;
+      first = await staged.open();
+      second = await previous.open();
+      for (var remaining = size; remaining > 0;) {
+        final length = math.min(64 * 1024, remaining);
+        final bytes = await first.read(length);
+        if (bytes.length != length ||
+            !listEquals(bytes, await second.read(length))) {
+          return false;
+        }
+        remaining -= length;
+      }
+      return true;
+    } on FileSystemException {
+      return false;
+    } finally {
+      await Future.wait([
+        if (first != null) first.close(),
+        if (second != null) second.close(),
+      ]);
     }
   }
 
