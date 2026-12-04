@@ -422,7 +422,7 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
     }
     if (mounted && _completionPending) {
       _completionPending = false;
-      _showCompletionDialog();
+      _showCompletionPage();
     }
   }
 
@@ -510,7 +510,7 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
       Navigator.of(context, rootNavigator: true).pop();
       await playerRoute.completed;
     }
-    if (mounted) _showCompletionDialog();
+    if (mounted) _showCompletionPage();
   }
 
   void _showPlayer() {
@@ -680,59 +680,77 @@ class _TapeDeckHomePageState extends State<TapeDeckHomePage> {
     );
   }
 
-  void _showCompletionDialog() {
+  void _showCompletionPage() {
     final quote = _quotes.isEmpty
         ? null
         : _quotes[Random().nextInt(_quotes.length)];
-    showDialog<void>(
-      context: context,
-      builder: (context) => Dialog.fullscreen(
-        backgroundColor: Theme.of(context).colorScheme.surface,
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(28),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  'SESSION COMPLETE',
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: 12,
-                    letterSpacing: 2.5,
-                  ),
-                ),
-                if (quote != null) ...[
-                  const SizedBox(height: 28),
-                  Text(
-                    quote.text,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 25, height: 1.42),
-                  ),
-                  if (quote.author.isNotEmpty) ...[
-                    const SizedBox(height: 18),
-                    Text(
-                      quote.author,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+    unawaited(
+      Navigator.of(context, rootNavigator: true).push<void>(
+        MaterialPageRoute<void>(
+          fullscreenDialog: true,
+          builder: (context) {
+            final colors = Theme.of(context).colorScheme;
+            return Scaffold(
+              backgroundColor: colors.surface,
+              body: SafeArea(
+                child: Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(28),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'SESSION COMPLETE',
+                            style: TextStyle(
+                              color: colors.onSurfaceVariant,
+                              fontSize: 12,
+                              letterSpacing: 2.5,
+                            ),
+                          ),
+                          if (quote != null) ...[
+                            const SizedBox(height: 28),
+                            Text(
+                              quote.text,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 25,
+                                height: 1.42,
+                              ),
+                            ),
+                            if (quote.author.isNotEmpty) ...[
+                              const SizedBox(height: 18),
+                              Text(
+                                quote.author,
+                                style: TextStyle(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ],
+                          const SizedBox(height: 44),
+                          Text(
+                            formatTotal(_state.totalSeconds),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 18,
+                            ),
+                          ),
+                          const SizedBox(height: 38),
+                          FilledButton(
+                            onPressed: _dismissCompletionFlow,
+                            child: const Text('Done'),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ],
-                const SizedBox(height: 44),
-                Text(
-                  formatTotal(_state.totalSeconds),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 18),
+                  ),
                 ),
-                const SizedBox(height: 38),
-                FilledButton(
-                  onPressed: _dismissCompletionFlow,
-                  child: const Text('Done'),
-                ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         ),
       ),
     );

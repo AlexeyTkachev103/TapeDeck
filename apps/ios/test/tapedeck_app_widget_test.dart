@@ -382,6 +382,66 @@ void main() {
     },
   );
 
+  testWidgets('completion quote covers the screen and scrolls to Done', (
+    tester,
+  ) async {
+    const portrait = Size(375, 750);
+    tester.view.physicalSize = portrait;
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+
+    final player = FakeAudioController();
+    const quote = Quote(
+      text:
+          'Take a moment to notice the sounds around you. Let each sound '
+          'come and go without needing to follow it. When your mind wanders, '
+          'gently return to the next sound you hear. You can take this same '
+          'attention with you into whatever comes next.',
+      author: 'TapeDeck',
+    );
+    await tester.pumpWidget(
+      TapeDeckApp(
+        home: TapeDeckHomePage.test(
+          initialTracks: [sample],
+          initialQuotes: const [quote],
+          audioController: player,
+        ),
+      ),
+    );
+    await tapText(tester, sample.title);
+    player.complete();
+    await tester.pumpAndSettle();
+
+    final page = find.byType(Scaffold);
+    final scroll = find.byType(SingleChildScrollView);
+    expect(tester.getRect(page), Offset.zero & portrait);
+    expect(tester.getRect(scroll).top, greaterThanOrEqualTo(47));
+    expect(tester.getRect(scroll).bottom, lessThanOrEqualTo(750 - 34));
+    expect(find.text(quote.text), findsOneWidget);
+    expect(find.byTooltip('Close player'), findsNothing);
+    expect(find.text(sample.title), findsNothing);
+
+    const landscape = Size(750, 375);
+    tester.view.physicalSize = landscape;
+    tester.view.padding = const FakeViewPadding(
+      left: 47,
+      right: 47,
+      bottom: 21,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getRect(page), Offset.zero & landscape);
+    expect(tester.getRect(scroll).left, greaterThanOrEqualTo(47));
+    expect(tester.getRect(scroll).right, lessThanOrEqualTo(750 - 47));
+    expect(find.text('Done').hitTestable(), findsNothing);
+    await tapText(tester, 'Done');
+    expect(find.text('SESSION COMPLETE'), findsNothing);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('15 minutes'), findsOneWidget);
+  });
+
   testWidgets('player covers the screen and keeps controls within safe areas', (
     tester,
   ) async {
